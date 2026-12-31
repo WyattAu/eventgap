@@ -11,6 +11,7 @@ use crate::ch_diff;
 use crate::complaints;
 use crate::config::IngestConfig;
 use crate::gdelt;
+use crate::lanes;
 use crate::manifest::{RunManifest, SourceRecord};
 use crate::rss;
 use crate::tenders;
@@ -121,20 +122,7 @@ pub async fn scrape_all(
             ));
         }
     }
-
-    if config.tenders.enabled {
-        for keyword in &config.tenders.keywords {
-            let fetcher = Arc::clone(&fetcher);
-            let keyword = keyword.clone();
-            lanes.push((
-                format!("tenders:{keyword}"),
-                tokio::spawn(async move {
-                    let (notices, skipped) = tenders::search(fetcher.as_ref(), &keyword).await?;
-                    Ok((tenders::notices_to_items(&notices, today), skipped))
-                }),
-            ));
-        }
-    }
+    append_tender_lanes(&mut lanes, config, &fetcher, today);
 
     for (lane, handle) in lanes {
         match handle.await {
@@ -162,5 +150,87 @@ pub async fn scrape_all(
         }
     }
 
+    // Generic open-data lanes (licence-gated, REQ-EVG-011): a lane
+    // refused by the gate records a manifest error and never fetches.
+    let terms_override = std::env::var("EVENTGAP_ALLOW_TERMS_LANE").unwrap_or_default();
+    for (lane_id, task) in open_data_tasks(config, &fetcher, today, &terms_override) {
+        match task {
+            Ok(handle) => match handle.await {
+                Ok(Ok((items, skipped))) => outcome.absorb(lane_id, items, skipped, None),
+                Ok(Err(error)) => outcome.absorb(lane_id, Vec::new(), 0, Some(error.to_string())),
+                Err(join_error) => outcome.absorb(
+                    lane_id,
+                    Vec::new(),
+                    0,
+                    Some(format!("lane task: {join_error}")),
+                ),
+            },
+            Err(reason) => outcome.absorb(lane_id, Vec::new(), 0, Some(reason)),
+        }
+    }
+
     outcome
+}
+
+/// Spawn the tenders lanes (WORK-PROGRAM #71: award notices ride the
+/// same API with a type filter — configure via `keywords` + a future
+/// `kinds` field; v0 searches all notice types).
+fn append_tender_lanes(
+    lanes: &mut Vec<(String, tokio::task::JoinHandle<LaneResult>)>,
+    config: &IngestConfig,
+    fetcher: &Arc<dyn Fetcher>,
+    today: i64,
+) {
+    if !config.tenders.enabled {
+        return;
+    }
+    for keyword in &config.tenders.keywords {
+        let fetcher = Arc::clone(fetcher);
+        let keyword = keyword.clone();
+        lanes.push((
+            format!("tenders:{keyword}"),
+            tokio::spawn(async move {
+                let (notices, skipped) = tenders::search(fetcher.as_ref(), &keyword).await?;
+                Ok((tenders::notices_to_items(&notices, today), skipped))
+            }),
+        ));
+    }
+}
+
+/// Spawn one task per open-data lane; `Err(reason)` marks a
+/// licence-gate refusal (the lane never fetches).
+fn open_data_tasks(
+    config: &IngestConfig,
+    fetcher: &Arc<dyn Fetcher>,
+    today: i64,
+    terms_override: &str,
+) -> Vec<(String, Result<tokio::task::JoinHandle<LaneResult>, String>)> {
+    let mut tasks = Vec::new();
+    for lane in &config.open_data {
+        let lane_id = format!("od:{}", lane.name);
+        if let Err(error) = lanes::check_licence(&lane.name, terms_override == lane.name) {
+            tasks.push((lane_id, Err(error.to_string())));
+            continue;
+        }
+        let fetcher = Arc::clone(fetcher);
+        let lane = lane.clone();
+        let mut headers = Vec::new();
+        if let Some(env_name) = &lane.auth_env {
+            if let Ok(key) = std::env::var(env_name) {
+                if !key.trim().is_empty() {
+                    headers.push(("authorization".to_owned(), format!("Bearer {key}")));
+                }
+            }
+        }
+        tasks.push((
+            lane_id,
+            Ok(tokio::spawn(async move {
+                let body = fetcher
+                    .fetch_text(Method::Get, &lane.url, &headers, None)
+                    .await?;
+                lanes::parse_lane(&lane, &body, today)
+            })),
+        ));
+    }
+    tasks
 }

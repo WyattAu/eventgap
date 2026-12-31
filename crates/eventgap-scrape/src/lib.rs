@@ -21,6 +21,7 @@ pub mod ch_diff;
 pub mod complaints;
 pub mod config;
 pub mod gdelt;
+pub mod lanes;
 pub mod manifest;
 pub mod rss;
 pub mod run;

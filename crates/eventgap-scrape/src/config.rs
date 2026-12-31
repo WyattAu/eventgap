@@ -70,6 +70,11 @@ pub struct ComplaintsConfig {
     pub path: Option<String>,
 }
 
+/// Generic open-data lane (WORK-PROGRAM #69–80): see
+/// [`crate::lanes::OpenDataLane`]. The lane `name` must be
+/// registered in the licence register (REQ-EVG-011).
+pub type OpenDataLane = crate::lanes::OpenDataLane;
+
 /// Full ingest configuration (one `sources.toml`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct IngestConfig {
@@ -88,6 +93,14 @@ pub struct IngestConfig {
     /// Complaints lane.
     #[serde(default)]
     pub complaints: ComplaintsConfig,
+    /// Generic open-data lanes (licence-gated, REQ-EVG-011).
+    #[serde(default)]
+    pub open_data: Vec<OpenDataLane>,
+    /// Operator override for ToS-constrained lanes (set from
+    /// `EVENTGAP_ALLOW_TERMS_LANE` at parse time by the CLI; the
+    /// config file alone can never enable them).
+    #[serde(default)]
+    pub allow_terms: bool,
 }
 
 fn default_timespan() -> String {
@@ -124,6 +137,7 @@ impl IngestConfig {
             || self.companies_house.enabled
             || self.tenders.enabled
             || self.complaints.enabled
+            || !self.open_data.is_empty()
     }
 }
 

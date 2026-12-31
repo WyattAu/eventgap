@@ -26,6 +26,58 @@ const FEED_BODY: &str = "<?xml version=\"1.0\"?><rss><channel><item><title>Grid 
 const TENDER_BODY: &str = r#"{"results":[{"id":"42","title":"Generator hire framework","buyerName":"Council A","deadlineDate":"15/01/2027","publishedDate":"30/12/2026"}]}"#;
 
 #[tokio::test]
+async fn open_data_lane_licence_gate_and_json() {
+    // REQ-EVG-011: terms lanes refuse without override; open lanes parse.
+    let terms_config = IngestConfig::parse(
+        "[[open_data]]\nname = \"appreviews\"\nurl = \"https://example.test/x\"\ntitle_fields = [\"title\"]\n",
+    )
+    .expect("config");
+    let fetcher = Arc::new(MockFetcher::new().with(
+        "https://example.test/x",
+        MockReply::Body(r#"[{"id":"a1","title":"Crash on launch"}]"#.to_owned()),
+    ));
+    let outcome = scrape_all(
+        &terms_config,
+        fetcher.clone(),
+        20_000,
+        "2026-12-30T12:00:00Z",
+        "",
+    )
+    .await;
+    let row = outcome.manifest.sources.first().expect("lane row");
+    assert!(row
+        .error
+        .as_deref()
+        .is_some_and(|e| e.contains("ToS-constrained")));
+
+    let open_config = IngestConfig::parse(
+        "[[open_data]]\nname = \"consultations\"\nurl = \"https://example.test/consultations\"\ntitle_fields = [\"title\"]\ndate_field = \"published\"\nid_field = \"id\"\n",
+    )
+    .expect("config");
+    let open_fetcher = Arc::new(MockFetcher::new().with(
+        "https://example.test/consultations",
+        MockReply::Body(
+            r#"[{"id":"c9","title":"Consultation on X","published":"2026-12-29"}]"#.to_owned(),
+        ),
+    ));
+    let outcome2 = scrape_all(
+        &open_config,
+        open_fetcher,
+        20_000,
+        "2026-12-30T12:00:00Z",
+        "",
+    )
+    .await;
+    assert_eq!(outcome2.items.len(), 1);
+    assert!(outcome2
+        .items
+        .first()
+        .expect("row")
+        .external_key
+        .starts_with("od:consultations|c9"));
+}
+
+#[tokio::test]
 async fn full_run_offline() {
     let config = IngestConfig::parse(
         "[gdelt]\nenabled = true\nqueries = [\"flood UK\"]\n\n[[rss]]\nname = \"news\"\nurl = \"https://news.test/rss\"\n\n[tenders]\nenabled = true\nkeywords = [\"generator\"]\n",

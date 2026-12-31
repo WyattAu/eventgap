@@ -32,3 +32,54 @@ days_ahead = 14
 [complaints]
 enabled = true
 path = "~/.local/share/problem-miner/findings-index.json"
+
+# Generic open-data lanes (WORK-PROGRAM #69-80) — names MUST be in
+# docs/LICENCES.md; ToS-constrained names additionally need
+# EVENTGAP_ALLOW_TERMS_LANE=<name> at run time.
+[[open_data]]
+name = "consultations"
+url = "https://www.gov.uk/api/content/government/consultations"
+format = "json_array"
+array_field = "results"
+title_fields = ["title"]
+date_field = "public_updated_at"
+id_field = "content_id"
+
+[[open_data]]
+name = "ons_births"
+url = "https://www.ons.gov.uk/businessindustryandtrade/businessindustry/datasets/businessdemography/latest"
+format = "csv"
+title_fields = ["period", "indicator"]
+date_field = "period"
+
+[[open_data]]
+name = "landregistry"
+url = "http://prod.publicdata.landregistry.gov.uk/.well-known/change-history"
+format = "csv"
+title_fields = ["street", "town", "postcode"]
+date_field = "deed_date"
+id_field = "transaction_unique_identifier"
+
+[[open_data]]
+name = "fca_warnings"
+url = "https://www.fca.org.uk/warning-list/api"
+format = "json_array"
+title_fields = ["name", "type"]
+date_field = "added_date"
+
+[[open_data]]
+name = "grants_ukri"
+url = "https://example.test/ukri/funding-finder"
+format = "json_array"
+array_field = "fundingOpportunities"
+title_fields = ["name"]
+date_field = "publishedDate"
+id_field = "id"
+
+[[open_data]]
+name = "predmark"
+url = "https://gamma-api.polymarket.com/markets?closed=false&limit=50"
+format = "json_array"
+title_fields = ["question"]
+date_field = "endDate"
+id_field = "id"
