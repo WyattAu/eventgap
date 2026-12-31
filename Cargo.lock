@@ -601,6 +601,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "eventgap-strategy"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "eventgap-analyze",
+ "eventgap-core",
+ "eventgap-scrape",
+ "fetch-kit",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

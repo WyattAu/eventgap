@@ -1,0 +1,25 @@
+[package]
+name = "eventgap-strategy"
+description = "Strategy layer for eventgap: theses, paper trading, lane bandit, calibration, playbooks, sizing, lead-time, ensembles, classifier pre-gate, backtest"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dev-dependencies]
+
+[dependencies]
+eventgap-core.workspace = true
+eventgap-analyze.workspace = true
+eventgap-scrape.workspace = true
+serde.workspace = true
+toml.workspace = true
+thiserror.workspace = true
+serde_json.workspace = true
+async-trait.workspace = true
+fetch-kit.workspace = true
+
+[lints]
+workspace = true
