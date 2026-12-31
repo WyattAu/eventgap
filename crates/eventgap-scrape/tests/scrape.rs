@@ -1,0 +1,122 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+//! Hermetic ingest tests over [`MockFetcher`] fixtures (REQ-EVG-005):
+//! every adapter runs offline, deterministically, and the manifest
+//! records what happened.
+
+use std::collections::BTreeMap;
+
+use eventgap_scrape::config::IngestConfig;
+use eventgap_scrape::run::scrape_all;
+use eventgap_scrape::transport::{FetchKitFetcher, MockFetcher, MockReply};
+
+const GDELT_BODY: &str = r#"{"articles":[
+  {"url":"https://e.test/flood","title":"Flood hits grid","seendate":"20261230T090000Z","domain":"e.test"},
+  {"url":"https://e.test/storm","title":"Storm closes port","seendate":"20261230T100000Z","domain":"e.test"}
+]}"#;
+
+const FEED_BODY: &str = "<?xml version=\"1.0\"?><rss><channel><item><title>Grid repairs begin</title><link>https://news.test/grid</link><pubDate>Wed, 30 Dec 2026 10:00:00 GMT</pubDate></item></channel></rss>";
+
+const TENDER_BODY: &str = r#"{"results":[{"id":"42","title":"Generator hire framework","buyerName":"Council A","deadlineDate":"15/01/2027","publishedDate":"30/12/2026"}]}"#;
+
+#[tokio::test]
+async fn full_run_offline() {
+    let config = IngestConfig::parse(
+        "[gdelt]\nenabled = true\nqueries = [\"flood UK\"]\n\n[[rss]]\nname = \"news\"\nurl = \"https://news.test/rss\"\n\n[tenders]\nenabled = true\nkeywords = [\"generator\"]\n",
+    )
+    .expect("config");
+    let gdelt_url = eventgap_scrape::gdelt::article_url("flood UK", "24H", 75);
+    let fetcher = MockFetcher::new()
+        .with(gdelt_url, MockReply::Body(GDELT_BODY.to_owned()))
+        .with(
+            "https://news.test/rss",
+            MockReply::Body(FEED_BODY.to_owned()),
+        )
+        .with(
+            eventgap_scrape::tenders::SEARCH_URL.to_owned(),
+            MockReply::Body(TENDER_BODY.to_owned()),
+        );
+    let outcome = scrape_all(&config, &fetcher, 20_000, "2026-12-30T12:00:00Z", "").await;
+    // 2 gdelt + 1 rss + 1 tender; no lane errors.
+    assert_eq!(outcome.items.len(), 4);
+    assert!(outcome
+        .manifest
+        .sources
+        .iter()
+        .all(|record| record.error.is_none()));
+    // Deterministic: identical inputs → identical items.
+    let again = scrape_all(&config, &fetcher, 20_000, "2026-12-30T12:00:00Z", "").await;
+    assert_eq!(outcome.items, again.items);
+    // Manifest rows present per lane.
+    assert_eq!(outcome.manifest.sources.len(), 3);
+}
+
+#[tokio::test]
+async fn lane_error_is_recorded_not_fatal() {
+    let config = IngestConfig::parse("[gdelt]\nenabled = true\nqueries = [\"x\"]").expect("config");
+    let url = eventgap_scrape::gdelt::article_url("x", "24H", 75);
+    let fetcher = MockFetcher::new().with(url, MockReply::Status(503));
+    let outcome = scrape_all(&config, &fetcher, 20_000, "2026-12-30T12:00:00Z", "").await;
+    assert!(outcome.items.is_empty());
+    let record = outcome.manifest.sources.first().expect("gdelt row");
+    assert_eq!(record.error.as_deref(), Some("http status 503"));
+}
+
+#[test]
+fn production_fetcher_builds() {
+    // The real transport constructs with its UA/retries (no network).
+    let _fetcher = FetchKitFetcher::new();
+}
+
+#[test]
+fn complaints_lane_reads_problemminer_fixture() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("findings-index.json");
+    let payload = serde_json::json!({
+        "findings": {
+            "k1": {"id": "f1", "problem_label": "fax onboarding",
+                    "quote": "still by fax", "url": "https://hn.test/1",
+                    "fetched_on": "2026-12-29"}
+        }
+    });
+    estate_data_kit::save_with_stamp(
+        &path,
+        "problemminer.findings-index.v1",
+        &payload,
+        "2026-12-30T00:00:00Z",
+    )
+    .expect("fixture saved");
+    let items = eventgap_scrape::complaints::load_findings(&path, 20_000).expect("loads");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items.first().expect("one").external_key, "pm|f1");
+}
+
+#[test]
+fn store_merge_dedupes() {
+    let config =
+        IngestConfig::parse("[gdelt]\nenabled = true\nqueries = [\"flood UK\"]").expect("cfg");
+    let url = eventgap_scrape::gdelt::article_url("flood UK", "24H", 75);
+    let fetcher = MockFetcher::new().with(url, MockReply::Body(GDELT_BODY.to_owned()));
+    // scrape_all is async; block via a tiny runtime-free path: items
+    // are produced deterministically, so re-run through the merge API.
+    let outcome = tokio::runtime::Runtime::new()
+        .expect("runtime")
+        .block_on(scrape_all(
+            &config,
+            &fetcher,
+            20_000,
+            "2026-12-30T12:00:00Z",
+            "",
+        ));
+    let mut store: BTreeMap<String, eventgap_core::model::RawItem> = BTreeMap::new();
+    let (merged, fresh) = eventgap_core::store::merge_items(store, outcome.items.clone());
+    assert_eq!(fresh, 2);
+    let (merged2, fresh2) = eventgap_core::store::merge_items(merged, outcome.items);
+    assert_eq!(fresh2, 0);
+    assert_eq!(merged2.len(), 2);
+}

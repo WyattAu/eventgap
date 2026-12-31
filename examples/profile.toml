@@ -1,0 +1,10 @@
+# eventgap rank profile — weights must sum to 1.0 (±1e-6).
+
+[weights]
+novelty = 0.35        # small clusters + unseen SIC codes
+evidence = 0.30       # distinct evidence kinds (saturates at 3)
+addressability = 0.20 # hard artifacts (filings/tenders) beat news
+freshness = 0.15      # linear decay to expiry
+
+expiry_days = 21
+min_total = 0.3       # digest inclusion threshold

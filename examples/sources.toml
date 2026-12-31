@@ -1,0 +1,34 @@
+# eventgap ingest sources — every lane defaults to off.
+# Copy to sources.toml and enable what you run.
+
+[gdelt]
+enabled = true
+queries = [
+  "supply chain disruption UK",
+  "power outage UK",
+  "'plant closure' OR 'site closure' UK",
+]
+timespan = "24H"
+maxrecords = 75
+
+[[rss]]
+name = "bbc-business"
+url = "https://feeds.bbci.co.uk/news/business/rss.xml"
+
+[[rss]]
+name = "freshrss-aggregate"
+url = "http://192.168.0.136:8280/api/greader.php"  # FreshRSS on services01 (auth via header lane in a later rev)
+
+[companies_house]
+enabled = true
+sic_codes = ["62012", "77330"]   # software, equipment rental
+lookback_days = 7
+
+[tenders]
+enabled = true
+keywords = ["generator hire", "emergency accommodation", "data recovery"]
+days_ahead = 14
+
+[complaints]
+enabled = true
+path = "~/.local/share/problem-miner/findings-index.json"

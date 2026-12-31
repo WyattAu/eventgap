@@ -1,0 +1,20 @@
+# eventgap-run.service — the daily pipeline run (scrape→analyze→rank→digest).
+# Deployed by ops/install.sh on services01. No secrets in this file:
+# the binary resolves keys from the estate key-file pattern at runtime.
+
+[Unit]
+Description=eventgap pipeline run
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Environment file carries PATHS only (STATE_DIR, CONFIG path); key
+# values are never stored here (estate-keys rule).
+EnvironmentFile=-%h/.config/eventgap/eventgap.env
+ExecStart=%h/bin/eventgap run --config %h/etc/eventgap/sources.toml --profile %h/etc/eventgap/profile.toml --top 5
+# A lane failure inside a run is recorded in manifests (non-fatal);
+# a binary/transport failure is a real failure and pages the watchdog.
+TimeoutStartSec=1800
+Nice=10
+IOSchedulingClass=idle

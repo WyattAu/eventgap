@@ -1,0 +1,12 @@
+# eventgap-watchdog.service — dead-man switch (WORK-PROGRAM #98).
+# Fails (→ OnFailure alert) when the newest run manifest is older
+# than 48h: watchdogs over hope, manual restarts get forgotten.
+
+[Unit]
+Description=eventgap freshness watchdog
+
+[Service]
+Type=oneshot
+ExecStart=%h/bin/eventgap-watchdog
+# OnFailure is wired by install.sh to the fleet alert unit if present.
+SucceedExitedStatus=0

@@ -1,0 +1,12 @@
+# eventgap.timer — daily 06:10 Europe/London (before the workday digest).
+
+[Unit]
+Description=eventgap daily pipeline schedule
+
+[Timer]
+OnCalendar=*-*-* 06:10:00 Europe/London
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,33 @@
+[package]
+name = "eventgap-core"
+description = "Domain model, date primitives, and estate.data stores for the eventgap pipeline (L0 pattern)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile.workspace = true
+criterion.workspace = true
+
+[dependencies]
+civil-date.workspace = true
+typedids.workspace = true
+uuid.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+estate-data-kit.workspace = true
+
+[target.'cfg(loom)'.dev-dependencies]
+loom = "0.7"
+
+[lints]
+workspace = true
+
+[[bench]]
+name = "normalize_bench"
+harness = false

@@ -1,0 +1,18 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "lldb",
+      "request": "launch",
+      "name": "Debug eventgap-cli",
+      "cargo": { "args": ["build", "--package=eventgap-cli", "--bin=eventgap-cli"] },
+      "args": ["hello-world"]
+    },
+    {
+      "type": "lldb",
+      "request": "launch",
+      "name": "Debug eventgap-notify",
+      "cargo": { "args": ["build", "--package=eventgap-notify", "--bin=eventgap-notify"] }
+    }
+  ]
+}
