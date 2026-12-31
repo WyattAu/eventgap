@@ -564,6 +564,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "eventgap-mcp"
+version = "0.1.0"
+dependencies = [
+ "eventgap-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "eventgap-notify"
 version = "0.1.0"
 dependencies = [

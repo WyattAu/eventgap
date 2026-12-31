@@ -27,6 +27,12 @@ pub const SCORED_KIND: &str = "eventgap.scored.v1";
 pub const OUTCOMES_KIND: &str = "eventgap.outcomes.v1";
 /// Envelope kind: per-run scrape manifests (artifacts, not state).
 pub const MANIFEST_KIND: &str = "eventgap.run-manifest.v1";
+/// Envelope kind: digest send ledger (idempotency, WORK-PROGRAM #97).
+pub const SENDS_KIND: &str = "eventgap.sends.v1";
+/// Envelope kind: clock-guard ledger (WORK-PROGRAM #100).
+pub const CLOCK_KIND: &str = "eventgap.clock.v1";
+/// Envelope kind: archived (terminal-state) hypotheses (#36).
+pub const ARCHIVE_KIND: &str = "eventgap.archive.v1";
 
 /// Errors from store operations.
 #[derive(Debug, thiserror::Error)]

@@ -61,3 +61,7 @@ clean:
 ## Bounded repo brief for agent sessions (WORK-PROGRAM #67):
 context:
 	@echo "# eventgap context brief"; echo "state: see /home/wyatt/.local/share/fleet/ledgers/estate-opportunity-pipeline.md"; echo "pipeline: scrape->analyze->rank->digest->outcome (make ci gates)"; echo "seams: Fetcher (eventgap-scrape::transport), Hypothesizer (eventgap-analyze::hypothesize)"; echo "docs: README ARCHITECTURE REQUIREMENTS docs/LICENCES.md docs/WORK-PROGRAM.md"
+
+## Complexity budget gate (WORK-PROGRAM #113) — advisory, not in ci.
+complexity:
+	./scripts/complexity.sh

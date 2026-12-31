@@ -1,0 +1,24 @@
+[package]
+name = "eventgap-mcp"
+description = "Minimal stdio MCP server exposing eventgap state to agents (top-scored, review queue, lane health)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "eventgap-mcp"
+path = "src/main.rs"
+
+[dependencies]
+eventgap-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

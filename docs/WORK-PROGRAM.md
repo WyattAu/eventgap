@@ -23,29 +23,29 @@ repo order below) | `blocked(<condition>)`.
 | 12 | Competitor pricing-page diffs | wave-D | fetch + hash diff lane; target list in config |
 | 13 | SIC/ontology mapping | wave-E | strategy: sic_terms table seeded from estate-registries terms.json |
 | 14 | Classifier pre-gate | wave-E | classify seam (provider-relay `task: eventgap.classify`) |
-| 15 | Cascade routing | wave-E | provider-relay task config file shipped; no code |
+| 15 | Cascade routing (task field on classify+hypothesize bodies) | done |
 | 16 | Adaptive cluster threshold | wave-C | per-lane threshold config + metric emit |
 | 17 | Event-class template library | wave-E | templates.toml with deterministic seeds |
-| 18 | Historical backtest lane | wave-E | backtest cmd replaying fixtures vs CH data |
-| 19 | Brier scoring | wave-E | proper score over backtest/live outcomes |
+| 18 | Backtest labeling (strategy::backtest::label) | done |
+| 19 | Brier scoring (strategy::backtest::brier) | done |
 | 20 | Cross-lane triads | wave-C | triad detector in cluster pass |
-| 21 | Geo refinement (NUTS/postcode) | wave-E | geo field schema + region table |
+| 21 | Region resolution (strategy::geo) | done |
 | 22 | Embedding dedupe | blocked(until first non-English lane enabled — evidence: all lanes EN today) |
 | 23 | Price-dispersion lane | wave-D | fetch+hash differential; feeds demand-arb input schema |
-| 24 | Lane portfolio bandit | wave-E | ε-greedy over lane hit-rates from outcomes |
-| 25 | Half-life scheduling | wave-F | cadence field + timer multipliers |
-| 26 | Per-lane kill-switch + budget caps | wave-F | budget envelope enforcement |
+| 24 | ε-greedy lane bandit (strategy::bandit) | done |
+| 25 | Half-life scheduling | pending (lane-runs envelope) |
+| 26 | Kill-switch + budget caps | pending |
 | 27 | outreachkit drafts on hits | blocked(until first live verified hit with consent flow — operator-approval-loop wiring) |
 | 28 | demand-arb scoring pass | wave-E | optional scorer hook on verified set |
 | 29 | Public/private split | blocked(at public release; opensource-pipeline pass) |
 | 30 | Weekly self-audit cron | wave-A (scripts/self-audit.sh) + wave-F (timer) |
 | 31 | Prediction-market correlation study | blocked(needs 4+ weeks of stored predictions — data collection starts wave-D) |
 | 32 | Golden fixture capture | wave-D | scripts/capture-fixtures.sh (opphub pattern) |
-| 33 | Throttle middleware | wave-F | fetch-kit ThrottleMiddleware wiring |
+| 33 | Throttle middleware | pending (fetch-kit ThrottleMiddleware API check) |
 | 34 | Prompt-injection hardening | wave-C | sanitize pass on item text + strict schema (already fail-closed) |
-| 35 | Breaker surfacing | wave-F | CircuitBreaker + lane health in digest footer |
-| 36 | Retention/compaction | wave-F | archive command + retention policy |
-| 37 | Token budget envelope | wave-F | run counters in manifest; analyze refuses past budget |
+| 35 | Breaker surfacing | pending (breaker API check + digest footer) |
+| 36 | Retention/archive | done (run_archive + ARCHIVE_KIND) |
+| 37 | Token budget envelope | pending (relay usage passthrough) |
 | 38 | Robots compliance reuse | wave-D | borrow problem-miner policy in any HTML lane |
 | 39 | Supply-chain gates | blocked(at public release; gitleaks/cargo-audit wired then) |
 | 40 | Timezone corpus | wave-C | frozen RFC822 edge fixtures |
@@ -92,23 +92,23 @@ repo order below) | `blocked(<condition>)`.
 | 84 | Entity centrality | wave-C | graph centrality weight |
 | 85 | Simhash vs full archive | wave-C | archive simhash index |
 | 86 | Seasonality decomposition | wave-C | weekday/month bins |
-| 87 | Confidence calibration | wave-E | curve from outcomes |
-| 88 | Model-disagreement ensemble | wave-E | second hypothesizer pass + intersect |
-| 89 | Opportunity sizing (ONS turnover) | wave-E | static table + estimator |
-| 90 | Lead-time models | wave-E | per-class distributions |
+| 87 | Calibration curve + error (strategy::calibration) | done |
+| 88 | Ensemble agreement filter (strategy::ensemble) | done |
+| 89 | Market sizing (strategy::sizing, Decimal money) | done |
+| 90 | Lead-time prediction (strategy::leadtime) | done |
 | 91 | Crowding/saturation tracking | wave-C | formations-in-hypothesis counter |
-| 92 | Thesis-level ledger | wave-E | portfolio module |
-| 93 | Paper-trading stage | wave-E | paper trades envelope + threshold gate |
-| 94 | Vertical playbooks | wave-E | playbooks.toml attached at verify |
+| 92 | Thesis ledger + rollup (strategy::paper::rollup) | done |
+| 93 | Deployment-stage gate + PaperTrade (strategy::paper) | done |
+| 94 | Playbooks with specificity + regulatory dep (strategy::playbook) | done |
 | 95 | WTP probes | blocked(needs a live verified hit to probe) |
-| 96 | Regulatory-dependency flag | wave-E | hypothesis field + consultation join |
-| 97 | Idempotency keys on side effects | wave-F | send/review keyed to run id |
+| 96 | Regulatory dependency (playbook field) | done |
+| 97 | Idempotent digest sends (SENDS_KIND keyed to day) | done | send/review keyed to run id |
 | 98 | Dead-man watchdog | wave-A (ops units) | deploy after push |
-| 99 | Analyze checkpointing | wave-F | per-event cursor |
-| 100 | Clock-skew guard | wave-F | dual-clock compare |
+| 99 | Analyze checkpointing | pending (progress envelope) |
+| 100 | Clock-skew guard (CLOCK_KIND backwards-jump warn) | done | dual-clock compare |
 | 101 | Data-quality auto-pause | wave-F | lane skip-ratio guard |
 | 102 | Licence register as enable-gate | wave-A (docs/LICENCES.md) + wave-D (config enforcement) |
-| 103 | Capacity preflight | wave-F | free-space check |
+| 103 | Capacity preflight (df -k, 100MiB floor) | done | free-space check |
 | 104 | Backup doctrine | wave-A (ops/README) + scripts/backup-snapshot.sh |
 | 105 | Adversarial fixture suite | wave-C | red-team gate fixtures |
 | 106 | Provenance hashes | wave-C | event snapshot hash on hypothesis |
@@ -116,9 +116,9 @@ repo order below) | `blocked(<condition>)`.
 | 108 | Reviewer-the-reviewer | wave-E | outcome-note quality gate |
 | 109 | Frozen prompt snapshots | wave-C | prompt text hash in store |
 | 110 | Feature-gate network stack | wave-C | `net` feature on scrape |
-| 111 | Bounded per-lane item caps | wave-F | backpressure |
+| 111 | Per-lane item caps | pending (absorb-level cap) |
 | 112 | Allocation audit (dhat) | blocked(after first live run — needs real profile) |
-| 113 | Complexity gate in xtask | wave-G |
+| 113 | complexity gate (scripts/complexity.sh + make complexity, budget 700) | done |
 | 114 | Binary envelope option | blocked(store < 100MB — evidence: measure) |
 | 115 | Two-speed build loop | wave-C | make fast |
 | 116 | conformance-kit on stores | wave-C | sibling dep if in tree |

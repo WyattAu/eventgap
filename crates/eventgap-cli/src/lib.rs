@@ -124,10 +124,18 @@ pub async fn run_scrape(
     state_dir: &Path,
     now_override: Option<&str>,
 ) -> Result<String, String> {
+    // WORK-PROGRAM #103: capacity preflight before any write.
+    if !capacity_ok(state_dir)? {
+        return Err(
+            "scrape: <100MiB free on the state filesystem — free space and retry".to_owned(),
+        );
+    }
     let config_text =
         std::fs::read_to_string(config_path).map_err(|error| format!("config: {error}"))?;
     let config = IngestConfig::parse(&config_text).map_err(|error| error.to_string())?;
     let (today, stamp) = resolve_now(now_override)?;
+    // WORK-PROGRAM #100: loud backwards-clock detection.
+    let clock_note = clock_guard(state_dir, today)?;
     let fetcher: Arc<dyn Fetcher> = Arc::new(FetchKitFetcher::new());
     let mut outcome = scrape_all(
         &config,
@@ -156,8 +164,9 @@ pub async fn run_scrape(
         &stamp,
     )
     .map_err(|error| error.to_string())?;
+    let suffix = clock_note.map_or(String::new(), |note| format!(" ⚠ {note}"));
     Ok(format!(
-        "scrape: {} lanes ran, {} items parsed, {fresh} new, {} total",
+        "scrape: {} lanes ran, {} items parsed, {fresh} new, {} total{suffix}",
         outcome.manifest.sources.len(),
         outcome.items.len(),
         merged.len(),
@@ -429,14 +438,40 @@ pub async fn run_digest(state_dir: &Path, top: usize, send: bool) -> Result<Stri
         .collect();
     let text = eventgap_notify::render_digest(&render_entries, today);
     if send {
+        // WORK-PROGRAM #97: idempotent sends keyed to today's stamp —
+        // a crash-retry never double-sends the same digest.
+        let send_key = format!("digest-{today}");
+        let sends: Map<String> = store
+            .load(eventgap_core::store::SENDS_KIND)
+            .map_err(|error| error.to_string())?;
+        if sends.contains_key(&send_key) {
+            return Ok(format!(
+                "digest: already sent today ({} entries) — skipped",
+                render_entries.len()
+            ));
+        }
         let home_var = std::env::var("HOME").unwrap_or_default();
         let home = Path::new(&home_var);
         let token = read_key_file(&home.join(".config/opencode/keys/telegram-clawdius-bot"))?;
         let chat = read_key_file(&home.join(".config/opencode/keys/telegram-chat"))?;
         Telegram::new(token, chat).send(&text).await;
+        let mut sends = sends;
+        sends.insert(send_key, format!("{} entries", render_entries.len()));
+        store
+            .save(
+                eventgap_core::store::SENDS_KIND,
+                &sends,
+                &stamp_today(today),
+            )
+            .map_err(|error| error.to_string())?;
         return Ok(format!("digest: sent ({} entries)", render_entries.len()));
     }
     Ok(text)
+}
+
+/// RFC 3339 for a day number at midnight (store stamp helper).
+fn stamp_today(days: i64) -> String {
+    eventgap_core::date::to_rfc3339_utc(days, 0)
 }
 
 /// Record outcomes from a review file (REQ-EVG-010) — the eval
@@ -544,4 +579,100 @@ pub fn run_review_queue(state_dir: &Path) -> Result<String, String> {
         })
         .collect();
     Ok(format!("review: {} due\n{}", lines.len(), lines.join("\n")))
+}
+
+/// Capacity preflight (WORK-PROGRAM #103): refuse runs when the
+/// state filesystem has < 100 MiB free (measured via `df -k`;
+/// std has no statvfs).
+fn capacity_ok(path: &Path) -> Result<bool, String> {
+    let output = std::process::Command::new("df")
+        .arg("-k")
+        .arg(path)
+        .output()
+        .map_err(|error| format!("capacity check: {error}"))?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let free_kib = text
+        .lines()
+        .nth(1)
+        .and_then(|line| line.split_whitespace().nth(3))
+        .and_then(|avail| avail.parse::<u64>().ok())
+        .ok_or_else(|| "capacity check: unparseable df output".to_owned())?;
+    Ok(free_kib >= 102_400) // 100 MiB
+}
+
+/// Clock-skew guard (WORK-PROGRAM #100): compare against the last
+/// recorded wall clock; a backwards jump rots every expiry in the
+/// ledger, so it is loud.
+fn clock_guard(state_dir: &Path, today: i64) -> Result<Option<String>, String> {
+    let store = Store::new(state_dir);
+    let clock: Map<String> = store
+        .load(eventgap_core::store::CLOCK_KIND)
+        .map_err(|error| error.to_string())?;
+    let previous = clock.get("last_day").and_then(|v| v.parse::<i64>().ok());
+    let mut note = None;
+    if let Some(previous) = previous {
+        if today < previous {
+            note = Some(format!("clock moved backwards: {previous} → {today}"));
+            tracing::warn!("{}", note.clone().unwrap_or_default());
+        }
+    }
+    let mut clock = clock;
+    clock.insert("last_day".to_owned(), today.to_string());
+    store
+        .save(
+            eventgap_core::store::CLOCK_KIND,
+            &clock,
+            &stamp_today(today),
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(note)
+}
+
+/// Archive (WORK-PROGRAM #36): move terminal-state hypotheses
+/// (expired/hit/miss) older than `before_days` out of the live
+/// envelope into `eventgap.archive.v1`. Retention without silence:
+/// counts are reported.
+///
+/// # Errors
+///
+/// Store failures.
+pub fn run_archive(state_dir: &Path, before_days: i64) -> Result<String, String> {
+    let store = Store::new(state_dir);
+    let mut hypotheses = store.load_hypotheses().map_err(|error| error.to_string())?;
+    let archived: Map<Hypothesis> = store
+        .load(eventgap_core::store::ARCHIVE_KIND)
+        .map_err(|error| error.to_string())?;
+    let (today, stamp) = resolve_now(None)?;
+    let cutoff = today.saturating_sub(before_days);
+    let mut moved: Map<Hypothesis> = archived;
+    let mut count = 0usize;
+    let keys: Vec<String> = hypotheses
+        .iter()
+        .filter(|(_, hypothesis)| {
+            hypothesis.expires_day < cutoff
+                && matches!(
+                    hypothesis.status,
+                    HypothesisStatus::Expired | HypothesisStatus::Hit | HypothesisStatus::Miss
+                )
+        })
+        .map(|(key, _)| key.clone())
+        .collect();
+    for key in &keys {
+        if let Some(hypothesis) = hypotheses.remove(key) {
+            moved.insert(key.clone(), hypothesis);
+            count += 1;
+        }
+    }
+    if count > 0 {
+        store
+            .save(eventgap_core::store::HYPOTHESES_KIND, &hypotheses, &stamp)
+            .map_err(|error| error.to_string())?;
+        store
+            .save(eventgap_core::store::ARCHIVE_KIND, &moved, &stamp)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(format!(
+        "archive: {count} hypotheses moved ({} archived total)",
+        moved.len()
+    ))
 }
