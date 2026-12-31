@@ -25,8 +25,10 @@ pub fn saturation(crowding: &Crowding) -> Option<f64> {
     if total == 0 {
         return None;
     }
-    Some(f64::from(u32::try_from(crowding.post_formations).ok()?)
-        / f64::from(u32::try_from(total).ok()?))
+    Some(
+        f64::from(u32::try_from(crowding.post_formations).ok()?)
+            / f64::from(u32::try_from(total).ok()?),
+    )
 }
 
 /// Decay multiplier for freshness/rank: 1.0 uncrowded, 0.5 at
@@ -39,7 +41,12 @@ pub fn rank_multiplier(saturation_ratio: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+    #![allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing
+    )]
 
     use super::{rank_multiplier, saturation, Crowding};
 

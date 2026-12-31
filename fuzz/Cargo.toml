@@ -10,12 +10,26 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 
-[dependencies.eventgap-core]
-path = "../crates/eventgap-core"
+[dependencies.eventgap-scrape]
+path = "../crates/eventgap-scrape"
 
 [[bin]]
 name = "normalize_fuzz"
 path = "fuzz_targets/normalize_fuzz.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rss_parse_fuzz"
+path = "fuzz_targets/rss_parse_fuzz.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tenders_parse_fuzz"
+path = "fuzz_targets/tenders_parse_fuzz.rs"
 test = false
 doc = false
 bench = false

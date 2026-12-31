@@ -181,6 +181,31 @@ mod tests {
     const ATOM: &str = "<?xml version=\"1.0\"?><feed><entry><title>Grid repairs begin</title><link href=\"https://news.test/grid\"/><updated>2026-12-30T10:00:00Z</updated></entry></feed>";
 
     #[test]
+    fn rfc822_edge_corpus() {
+        // WORK-PROGRAM #40: frozen edge cases from real feeds.
+        // Two-digit zone offset without colon.
+        assert_eq!(
+            parse_rfc822_day("Tue, 30 Dec 2026 08:15:00 -0300"),
+            parse_day("2026-12-30")
+        );
+        // Half-hour zone.
+        assert_eq!(
+            parse_rfc822_day("30 Dec 2026 08:15:00 +0030"),
+            parse_day("2026-12-30")
+        );
+        // Single-digit day (RFC 822 allows it; feeds do it anyway).
+        assert_eq!(
+            parse_rfc822_day("3 Dec 2026 08:15:00 GMT"),
+            parse_day("2026-12-03")
+        );
+        // UT alias.
+        assert_eq!(
+            parse_rfc822_day("Tue, 30 Dec 2026 08:15:00 UT"),
+            parse_day("2026-12-30")
+        );
+    }
+
+    #[test]
     fn rfc822_days() {
         assert_eq!(
             parse_rfc822_day("Tue, 30 Dec 2026 08:15:00 GMT"),

@@ -230,6 +230,15 @@ pub struct Hypothesis {
     /// Expiry day: after this the hypothesis is stale and must be
     /// outcome-reviewed (REQ-EVG-009).
     pub expires_day: i64,
+    /// Provenance fingerprint (WORK-PROGRAM #106): hash of the exact
+    /// event snapshot (headline + member keys) at proposal time.
+    #[serde(default)]
+    pub provenance_hash: u64,
+    /// Prompt fingerprint (WORK-PROGRAM #109): hash of the prompt
+    /// text that produced this hypothesis — prompt regressions are
+    /// bisectable.
+    #[serde(default)]
+    pub prompt_hash: u64,
 }
 
 /// The explainable ranking output (opphub-rank style: every factor

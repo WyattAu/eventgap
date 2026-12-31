@@ -1,0 +1,4 @@
+# clippy tuning (WORK-PROGRAM #55) — the single allowed place to
+# relax pedantic thresholds; everything else stays workspace-deny.
+cognitive-complexity-threshold = 30
+too-many-arguments-threshold = 12

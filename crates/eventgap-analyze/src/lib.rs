@@ -4,8 +4,14 @@
 //! gate on ≥2 distinct evidence kinds.
 
 pub mod cluster;
+pub mod controls;
 pub mod gate;
+pub mod graph;
 pub mod hypothesize;
+pub mod saturation;
+pub mod seasonality;
+pub mod simhash;
+pub mod triads;
 pub mod verify;
 
 /// Crate error type.

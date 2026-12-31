@@ -1,5 +1,11 @@
 //! The ingest runner: executes every enabled lane against one
 //! fetcher, collects items plus a manifest (REQ-EVG-005).
+//!
+//! Lanes run **concurrently** (WORK-PROGRAM #49) — HTTP waits are the
+//! hot path — but results are folded in fixed config order, so the
+//! output stays byte-deterministic.
+
+use std::sync::Arc;
 
 use crate::ch_diff;
 use crate::complaints;
@@ -8,8 +14,12 @@ use crate::gdelt;
 use crate::manifest::{RunManifest, SourceRecord};
 use crate::rss;
 use crate::tenders;
-use crate::transport::{Fetcher, Method};
+use crate::transport::{Fetcher, Method, ScrapeError};
 use eventgap_core::model::RawItem;
+
+/// One lane task's result: parsed items + skipped count, or the
+/// transport/parse error.
+type LaneResult = Result<(Vec<RawItem>, usize), ScrapeError>;
 
 /// Outcome of one ingest run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,13 +53,14 @@ impl ScrapeOutcome {
     }
 }
 
-/// Run every enabled lane. `ch_auth` is the CH basic-auth header
-/// value (empty when the lane is off or unauthenticated — an empty
-/// auth with the lane on yields 401s recorded in the manifest).
-/// Per-lane errors are captured in the manifest, never fatal.
+/// Run every enabled lane concurrently (deterministic fold). `ch_auth`
+/// is the CH basic-auth header value (empty when the lane is off or
+/// unauthenticated — an empty auth with the lane on yields 401s
+/// recorded in the manifest). Per-lane errors are captured in the
+/// manifest, never fatal.
 pub async fn scrape_all(
     config: &IngestConfig,
-    fetcher: &dyn Fetcher,
+    fetcher: Arc<dyn Fetcher>,
     today: i64,
     scraped_at: &str,
     ch_auth: &str,
@@ -64,60 +75,77 @@ pub async fn scrape_all(
         items: Vec::new(),
     };
 
+    // Launch all lane tasks first; fold in launch (config) order.
+    let mut lanes: Vec<(String, tokio::task::JoinHandle<LaneResult>)> = Vec::new();
+
     if config.gdelt.enabled {
         for query in &config.gdelt.queries {
             let url = gdelt::article_url(query, &config.gdelt.timespan, config.gdelt.maxrecords);
-            let body = fetcher.fetch_text(Method::Get, &url, &[], None).await;
-            let lane = format!("gdelt:{query}");
-            match body.and_then(|text| gdelt::parse_articles(&text, today)) {
-                Ok((items, skipped)) => outcome.absorb(lane, items, skipped, None),
-                Err(error) => outcome.absorb(lane, Vec::new(), 0, Some(error.to_string())),
-            }
+            let fetcher = Arc::clone(&fetcher);
+            lanes.push((
+                format!("gdelt:{query}"),
+                tokio::spawn(async move {
+                    let body = fetcher.fetch_text(Method::Get, &url, &[], None).await?;
+                    gdelt::parse_articles(&body, today)
+                }),
+            ));
         }
     }
 
     for feed in &config.rss {
-        let body = fetcher.fetch_text(Method::Get, &feed.url, &[], None).await;
-        let lane = format!("rss:{}", feed.name);
-        match body.and_then(|text| rss::parse_feed(&feed.name, &text, today)) {
-            Ok((items, skipped)) => outcome.absorb(lane, items, skipped, None),
-            Err(error) => outcome.absorb(lane, Vec::new(), 0, Some(error.to_string())),
-        }
+        let fetcher = Arc::clone(&fetcher);
+        let name = feed.name.clone();
+        let url = feed.url.clone();
+        lanes.push((
+            format!("rss:{name}"),
+            tokio::spawn(async move {
+                let body = fetcher.fetch_text(Method::Get, &url, &[], None).await?;
+                rss::parse_feed(&name, &body, today)
+            }),
+        ));
     }
 
     if config.companies_house.enabled && !ch_auth.is_empty() {
         let from_day = today.saturating_sub(i64::from(config.companies_house.lookback_days));
         for sic in &config.companies_house.sic_codes {
-            let lane = format!("ch:{sic}");
-            let result = ch_diff::formations(fetcher, ch_auth, sic, from_day, today).await;
-            match result {
-                Ok(companies) => {
-                    outcome.absorb(
-                        lane,
-                        ch_diff::companies_to_items(&companies, sic, today),
-                        0,
-                        None,
-                    );
-                }
-                Err(error) => outcome.absorb(lane, Vec::new(), 0, Some(error.to_string())),
-            }
+            let fetcher = Arc::clone(&fetcher);
+            let sic = sic.clone();
+            let auth = ch_auth.to_owned();
+            lanes.push((
+                format!("ch:{sic}"),
+                tokio::spawn(async move {
+                    let companies =
+                        ch_diff::formations(fetcher.as_ref(), &auth, &sic, from_day, today).await?;
+                    Ok((ch_diff::companies_to_items(&companies, &sic, today), 0usize))
+                }),
+            ));
         }
     }
 
     if config.tenders.enabled {
         for keyword in &config.tenders.keywords {
-            let lane = format!("tenders:{keyword}");
-            match tenders::search(fetcher, keyword).await {
-                Ok((notices, skipped)) => {
-                    outcome.absorb(
-                        lane,
-                        tenders::notices_to_items(&notices, today),
-                        skipped,
-                        None,
-                    );
-                }
-                Err(error) => outcome.absorb(lane, Vec::new(), 0, Some(error.to_string())),
-            }
+            let fetcher = Arc::clone(&fetcher);
+            let keyword = keyword.clone();
+            lanes.push((
+                format!("tenders:{keyword}"),
+                tokio::spawn(async move {
+                    let (notices, skipped) = tenders::search(fetcher.as_ref(), &keyword).await?;
+                    Ok((tenders::notices_to_items(&notices, today), skipped))
+                }),
+            ));
+        }
+    }
+
+    for (lane, handle) in lanes {
+        match handle.await {
+            Ok(Ok((items, skipped))) => outcome.absorb(lane, items, skipped, None),
+            Ok(Err(error)) => outcome.absorb(lane, Vec::new(), 0, Some(error.to_string())),
+            Err(join_error) => outcome.absorb(
+                lane,
+                Vec::new(),
+                0,
+                Some(format!("lane task: {join_error}")),
+            ),
         }
     }
 

@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 
 use eventgap_core::model::{fnv1a, id_from_hash, key_for, Event, EventId, ItemId, RawItem};
-use eventgap_core::normalize::{jaccard, normalize_title};
+use eventgap_core::normalize::{jaccard_sets, normalize_title, token_set};
 
 /// Tunables. Defaults: merge at Jaccard ≥ 0.34 within ±1 day.
 #[derive(Debug, Clone, PartialEq)]
@@ -57,6 +57,7 @@ pub fn extract_entities(title: &str) -> BTreeSet<String> {
 
 /// Cluster `items` into events. Members keep store-level identity;
 /// the event id is the hash of (normalized seed title, first day).
+/// Token sets are computed once per item/event (WORK-PROGRAM #48).
 #[must_use]
 pub fn cluster(items: &[RawItem], config: &ClusterConfig) -> Vec<Event> {
     let mut ordered: Vec<&RawItem> = items.iter().collect();
@@ -66,21 +67,29 @@ pub fn cluster(items: &[RawItem], config: &ClusterConfig) -> Vec<Event> {
         (day_a, a.external_key.as_str()).cmp(&(day_b, b.external_key.as_str()))
     });
 
+    // Cache: token set per event seed (parallel to `events`).
     let mut events: Vec<Event> = Vec::new();
+    let mut seed_sets: Vec<BTreeSet<String>> = Vec::new();
     for item in ordered {
         let normalized = normalize_title(&item.title);
+        let tokens = token_set(&normalized);
         let day = item.published_day.unwrap_or(item.fetched_day);
-        if let Some(event) = events.iter_mut().find(|event| {
-            let similar = jaccard(&normalized, &event.headline) >= config.similarity_threshold;
-            let near = (day - event.last_day).abs() <= config.day_window;
-            similar && near
-        }) {
+        let target = events
+            .iter_mut()
+            .zip(seed_sets.iter_mut())
+            .find(|(event, seeds)| {
+                let similar = jaccard_sets(&tokens, seeds) >= config.similarity_threshold;
+                let near = (day - event.last_day).abs() <= config.day_window;
+                similar && near
+            });
+        if let Some((event, seeds)) = target {
             if !event.item_ids.contains(&item.id) {
                 event.item_ids.push(item.id);
             }
             event.sources.insert(item.source);
             event.entities.extend(extract_entities(&item.title));
             event.last_day = event.last_day.max(day);
+            seeds.extend(tokens);
         } else {
             let headline = normalized.clone();
             let id: EventId =
@@ -97,6 +106,7 @@ pub fn cluster(items: &[RawItem], config: &ClusterConfig) -> Vec<Event> {
                 first_day: day,
                 last_day: day,
             });
+            seed_sets.push(tokens);
         }
     }
     events
@@ -119,16 +129,17 @@ pub fn events_to_map(events: Vec<Event>) -> std::collections::BTreeMap<String, E
         .collect()
 }
 
-/// Member items of one event (by id lookup).
+/// Member items of one event (O(1) per id — WORK-PROGRAM #47: the
+/// caller builds the id-keyed map once, not a linear scan per id).
 #[must_use]
 pub fn members_of(
     event: &Event,
-    items: &std::collections::BTreeMap<String, RawItem>,
+    items: &std::collections::BTreeMap<ItemId, RawItem>,
 ) -> Vec<RawItem> {
     event
         .item_ids
         .iter()
-        .filter_map(|id| items.values().find(|item| item.id == *id))
+        .filter_map(|id| items.get(id))
         .cloned()
         .collect()
 }
@@ -205,9 +216,9 @@ mod tests {
     fn members_lookup() {
         let items = vec![item("a", "Event one title", 20_000)];
         let events = cluster(&items, &ClusterConfig::default());
-        let mut map: BTreeMap<String, RawItem> = BTreeMap::new();
+        let mut map: BTreeMap<ItemId, RawItem> = BTreeMap::new();
         for entry in &items {
-            map.insert(entry.external_key.clone(), entry.clone());
+            map.insert(entry.id, entry.clone());
         }
         assert_eq!(members_of(events.first().expect("event"), &map).len(), 1);
     }

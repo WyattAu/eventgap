@@ -283,6 +283,25 @@ pub fn hypothesis_id_hash(event_hash: u64, statement: &str) -> u64 {
     fnv1a(format!("{}|{}", key_for(event_hash), statement).as_bytes())
 }
 
+/// Prompt fingerprint (WORK-PROGRAM #109): stable hash over the
+/// exact system+user prompt text sent for a hypothesis.
+#[must_use]
+pub fn prompt_fingerprint(system: &str, user: &str) -> u64 {
+    fnv1a(format!("{system}\u{1}{user}").as_bytes())
+}
+
+/// Event provenance fingerprint (WORK-PROGRAM #106): hash over the
+/// event's snapshot — headline + sorted member external keys.
+#[must_use]
+pub fn provenance_fingerprint(event: &Event, items: &[RawItem]) -> u64 {
+    let mut keys: Vec<&str> = items
+        .iter()
+        .map(|item| item.external_key.as_str())
+        .collect();
+    keys.sort_unstable();
+    fnv1a(format!("{}|{}", event.headline, keys.join(",")).as_bytes())
+}
+
 /// Materialize one draft into a stored hypothesis (status set later
 /// by the gate).
 #[must_use]
@@ -313,6 +332,8 @@ pub fn draft_to_hypothesis(
         status: eventgap_core::model::HypothesisStatus::Draft,
         created_day: today,
         expires_day: today.saturating_add(expiry_days),
+        provenance_hash: provenance_fingerprint(event, items),
+        prompt_hash: prompt_fingerprint(SYSTEM_PROMPT, &user_prompt(event, items)),
     }
 }
 
@@ -324,7 +345,10 @@ mod tests {
         clippy::panic,
         clippy::indexing_slicing
     )]
-    use super::{parse_reply, user_prompt, FakeHypothesizer, HypothesisContext, Hypothesizer as _};
+    use super::{
+        parse_reply, user_prompt, FakeHypothesizer, HypothesisContext, Hypothesizer as _,
+        RelayHypothesizer,
+    };
     use crate::Error;
     use eventgap_core::model::{Event, EventId, SourceKind};
 
@@ -354,6 +378,39 @@ mod tests {
         let b = fake.hypothesize(&context()).await.expect("fake");
         assert_eq!(a, b);
         assert_eq!(a.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn differential_fake_vs_relay_schema() {
+        // WORK-PROGRAM #107: the relay path (scripted transport) must
+        // produce drafts that satisfy the same schema contract as the
+        // fake — structurally identical shapes, no schema drift.
+        let body = serde_json::json!({
+            "choices": [{"message": {"content": format!(
+                "[{{\"statement\":\"{}\",\"mechanism\":\"m\",\"affected\":[],\"sic_codes\":[],\"geography\":\"uk\",\"confidence\":0.8}}]",
+                "flood hits grid — gap unresolved"
+            )}}]
+        })
+        .to_string();
+        let relay = RelayHypothesizer {
+            base_url: "http://relay.test/v1".to_owned(),
+            api_key: "k".to_owned(),
+            model: "test".to_owned(),
+            fetcher: std::sync::Arc::new(eventgap_scrape::transport::MockFetcher::new().with(
+                "http://relay.test/v1/chat/completions",
+                eventgap_scrape::transport::MockReply::Body(body),
+            )),
+        };
+        let relay_drafts = relay.hypothesize(&context()).await.expect("relay");
+        let fake_drafts = FakeHypothesizer::default()
+            .hypothesize(&context())
+            .await
+            .expect("fake");
+        assert_eq!(relay_drafts.len(), fake_drafts.len());
+        assert_eq!(
+            relay_drafts.first().expect("one").statement,
+            fake_drafts.first().expect("one").statement
+        );
     }
 
     #[test]

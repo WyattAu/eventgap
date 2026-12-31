@@ -33,7 +33,11 @@ impl OwnershipGraph {
     pub fn new(edges: Vec<OwnershipEdge>) -> Self {
         let mut graph = Self::default();
         for edge in edges {
-            graph.edges.entry(edge.owner).or_default().insert(edge.owned);
+            graph
+                .edges
+                .entry(edge.owner)
+                .or_default()
+                .insert(edge.owned);
         }
         graph
     }
@@ -69,7 +73,7 @@ impl OwnershipGraph {
     /// importance proxy for weighting entity mentions).
     #[must_use]
     pub fn centrality(&self, node: &str) -> usize {
-        let out = self.edges.get(node).map(BTreeSet::len).unwrap_or(0);
+        let out = self.edges.get(node).map_or(0, BTreeSet::len);
         let input = self
             .edges
             .values()
@@ -81,15 +85,29 @@ impl OwnershipGraph {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+    #![allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing
+    )]
 
     use super::{OwnershipEdge, OwnershipGraph};
 
     fn graph() -> OwnershipGraph {
         OwnershipGraph::new(vec![
-            OwnershipEdge { owner: "holding".to_owned(), owned: "opco1".to_owned() },
-            OwnershipEdge { owner: "holding".to_owned(), owned: "opco2".to_owned() },
-            OwnershipEdge { owner: "opco1".to_owned(), owned: "subco".to_owned() },
+            OwnershipEdge {
+                owner: "holding".to_owned(),
+                owned: "opco1".to_owned(),
+            },
+            OwnershipEdge {
+                owner: "holding".to_owned(),
+                owned: "opco2".to_owned(),
+            },
+            OwnershipEdge {
+                owner: "opco1".to_owned(),
+                owned: "subco".to_owned(),
+            },
         ])
     }
 

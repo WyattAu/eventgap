@@ -63,6 +63,8 @@ mod tests {
             status: HypothesisStatus::Draft,
             created_day: 20_000,
             expires_day: 20_021,
+            provenance_hash: 0,
+            prompt_hash: 0,
         }
     }
 
@@ -85,6 +87,15 @@ mod tests {
         let mut subject = hypothesis(&[EvidenceKind::News, EvidenceKind::Tender], 0.2);
         gate(&mut subject);
         assert_eq!(subject.status, HypothesisStatus::Rejected);
+    }
+
+    #[test]
+    fn adversarial_single_kind_news_cannot_verify() {
+        // WORK-PROGRAM #105: even "authoritative" single-kind news
+        // (claiming a ban/policy shift) must not verify alone.
+        let mut subject = hypothesis(&[EvidenceKind::News], 0.95);
+        gate(&mut subject);
+        assert_eq!(subject.status, HypothesisStatus::Draft);
     }
 
     #[test]

@@ -28,7 +28,7 @@ pub fn month_bucket(ymd: &str) -> String {
 #[must_use]
 pub fn factors(counts: &BTreeMap<String, f64>) -> BTreeMap<String, f64> {
     let total: f64 = counts.values().sum();
-    let n = counts.len().max(1) as f64;
+    let n = f64::from(u32::try_from(counts.len().max(1)).unwrap_or(1));
     let mean = total / n;
     counts
         .iter()
@@ -51,7 +51,12 @@ pub fn normalize(count: f64, factor: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+    #![allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing
+    )]
 
     use super::{factors, month_bucket, normalize, weekday_bucket};
     use std::collections::BTreeMap;

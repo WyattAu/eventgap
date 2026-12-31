@@ -23,10 +23,11 @@ impl GroupSeries {
         if values.is_empty() {
             return None;
         }
-        Some(values.iter().sum::<f64>() / values.len() as f64)
+        let n = f64::from(u32::try_from(values.len()).unwrap_or(u32::MAX));
+        Some(values.iter().sum::<f64>() / n)
     }
 
-    /// DiD estimate: (treated post − treated pre) − (control post −
+    /// `DiD` estimate: (treated post − treated pre) − (control post −
     /// control pre). Positive ⇒ the affected sector moved beyond the
     /// control's background movement.
     #[must_use]
@@ -47,7 +48,7 @@ impl GroupSeries {
     }
 }
 
-/// The DiD result plus the inputs (explainable, REQ-EVG-008 spirit).
+/// The `DiD` result plus the inputs (explainable, REQ-EVG-008 spirit).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DiDResult {
     /// The estimate (formations per window).
@@ -85,31 +86,58 @@ impl DiDResult {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+    #![allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing
+    )]
 
-    use super::{DiDResult, GroupSeries};
+    use super::GroupSeries;
 
     #[test]
     fn detects_treatment_above_control() {
-        let treated = GroupSeries { pre: vec![2.0, 2.0], post: vec![8.0, 8.0] };
-        let control = GroupSeries { pre: vec![3.0, 3.0], post: vec![4.0, 4.0] };
+        let treated = GroupSeries {
+            pre: vec![2.0, 2.0],
+            post: vec![8.0, 8.0],
+        };
+        let control = GroupSeries {
+            pre: vec![3.0, 3.0],
+            post: vec![4.0, 4.0],
+        };
         let result = GroupSeries::estimate(&treated, &control).expect("estimate");
-        assert!((result.estimate - 5.0).abs() < f64::EPSILON, "{}", result.estimate);
+        assert!(
+            (result.estimate - 5.0).abs() < f64::EPSILON,
+            "{}",
+            result.estimate
+        );
         assert!(result.explain().contains("+5.00"));
     }
 
     #[test]
     fn background_movement_cancels() {
-        let treated = GroupSeries { pre: vec![2.0], post: vec![4.0] };
-        let control = GroupSeries { pre: vec![2.0], post: vec![4.0] };
+        let treated = GroupSeries {
+            pre: vec![2.0],
+            post: vec![4.0],
+        };
+        let control = GroupSeries {
+            pre: vec![2.0],
+            post: vec![4.0],
+        };
         let result = GroupSeries::estimate(&treated, &control).expect("estimate");
         assert!(result.estimate.abs() < f64::EPSILON);
     }
 
     #[test]
     fn empty_series_is_none() {
-        let treated = GroupSeries { pre: vec![], post: vec![4.0] };
-        let control = GroupSeries { pre: vec![2.0], post: vec![4.0] };
+        let treated = GroupSeries {
+            pre: vec![],
+            post: vec![4.0],
+        };
+        let control = GroupSeries {
+            pre: vec![2.0],
+            post: vec![4.0],
+        };
         assert!(GroupSeries::estimate(&treated, &control).is_none());
     }
 }

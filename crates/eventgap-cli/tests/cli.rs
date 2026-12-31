@@ -36,6 +36,8 @@ fn state_fixture(dir: &Path) -> String {
         status: HypothesisStatus::Verified,
         created_day: 20_000,
         expires_day: 20_021,
+        provenance_hash: 0,
+        prompt_hash: 0,
     };
     let key = key_for(fnv1a(b"fixture-h1"));
     let mut map: BTreeMap<String, Hypothesis> = BTreeMap::new();

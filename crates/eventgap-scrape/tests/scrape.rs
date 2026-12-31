@@ -10,6 +10,7 @@
 //! records what happened.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use eventgap_scrape::config::IngestConfig;
 use eventgap_scrape::run::scrape_all;
@@ -41,7 +42,14 @@ async fn full_run_offline() {
             eventgap_scrape::tenders::SEARCH_URL.to_owned(),
             MockReply::Body(TENDER_BODY.to_owned()),
         );
-    let outcome = scrape_all(&config, &fetcher, 20_000, "2026-12-30T12:00:00Z", "").await;
+    let outcome = scrape_all(
+        &config,
+        Arc::new(fetcher.clone()),
+        20_000,
+        "2026-12-30T12:00:00Z",
+        "",
+    )
+    .await;
     // 2 gdelt + 1 rss + 1 tender; no lane errors.
     assert_eq!(outcome.items.len(), 4);
     assert!(outcome
@@ -50,10 +58,63 @@ async fn full_run_offline() {
         .iter()
         .all(|record| record.error.is_none()));
     // Deterministic: identical inputs → identical items.
-    let again = scrape_all(&config, &fetcher, 20_000, "2026-12-30T12:00:00Z", "").await;
+    let again = scrape_all(
+        &config,
+        Arc::new(fetcher.clone()),
+        20_000,
+        "2026-12-30T12:00:00Z",
+        "",
+    )
+    .await;
     assert_eq!(outcome.items, again.items);
     // Manifest rows present per lane.
     assert_eq!(outcome.manifest.sources.len(), 3);
+}
+
+#[tokio::test]
+async fn chaos_matrix_every_lane_fails_cleanly() {
+    // WORK-PROGRAM #46: every adapter must survive all four failure
+    // modes (HTTP status, garbage body, partial JSON, empty body)
+    // with a lane error — never a panic, never silent success.
+    let scenarios = [
+        ("status", MockReply::Status(503)),
+        ("garbage", MockReply::Body("{{{not json at all".to_owned())),
+        (
+            "partial",
+            MockReply::Body(r#"{"articles":[{"url":"https://e.test/1""#.to_owned()),
+        ),
+        ("empty", MockReply::Body(String::new())),
+    ];
+    let gdelt_url = eventgap_scrape::gdelt::article_url("chaos", "24H", 75);
+    let tender_url = eventgap_scrape::tenders::SEARCH_URL;
+    for (label, reply) in scenarios {
+        let fetcher = MockFetcher::new()
+            .with(gdelt_url.clone(), reply.clone())
+            .with(tender_url.to_owned(), reply.clone());
+        let config = IngestConfig::parse(
+            "[gdelt]\nenabled = true\nqueries = [\"chaos\"]\n\n[tenders]\nenabled = true\nkeywords = [\"x\"]",
+        )
+        .expect("config");
+        let outcome = scrape_all(
+            &config,
+            Arc::new(fetcher),
+            20_000,
+            "2026-12-30T12:00:00Z",
+            "",
+        )
+        .await;
+        for record in &outcome.manifest.sources {
+            assert!(
+                record.error.is_some(),
+                "scenario {label}: lane {} succeeded on bad input",
+                record.source_id
+            );
+        }
+        assert!(
+            outcome.items.is_empty(),
+            "scenario {label}: no items on bad input"
+        );
+    }
 }
 
 #[tokio::test]
@@ -61,7 +122,14 @@ async fn lane_error_is_recorded_not_fatal() {
     let config = IngestConfig::parse("[gdelt]\nenabled = true\nqueries = [\"x\"]").expect("config");
     let url = eventgap_scrape::gdelt::article_url("x", "24H", 75);
     let fetcher = MockFetcher::new().with(url, MockReply::Status(503));
-    let outcome = scrape_all(&config, &fetcher, 20_000, "2026-12-30T12:00:00Z", "").await;
+    let outcome = scrape_all(
+        &config,
+        Arc::new(fetcher.clone()),
+        20_000,
+        "2026-12-30T12:00:00Z",
+        "",
+    )
+    .await;
     assert!(outcome.items.is_empty());
     let record = outcome.manifest.sources.first().expect("gdelt row");
     assert_eq!(record.error.as_deref(), Some("http status 503"));
@@ -108,7 +176,7 @@ fn store_merge_dedupes() {
         .expect("runtime")
         .block_on(scrape_all(
             &config,
-            &fetcher,
+            Arc::new(fetcher.clone()),
             20_000,
             "2026-12-30T12:00:00Z",
             "",

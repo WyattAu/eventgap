@@ -73,9 +73,9 @@ fn resolve_hypothesizer(
     fake: bool,
     key_file: Option<&Path>,
     fetcher: Arc<dyn Fetcher>,
-) -> Result<Box<dyn Hypothesizer>, String> {
+) -> Result<Arc<dyn Hypothesizer>, String> {
     if fake {
-        return Ok(Box::new(FakeHypothesizer::default()));
+        return Ok(Arc::new(FakeHypothesizer::default()));
     }
     let base_url = std::env::var("EVENTGAP_LLM_BASE_URL")
         .map_err(|_| "analyze without --fake needs EVENTGAP_LLM_BASE_URL (or --fake)".to_owned())?;
@@ -95,7 +95,7 @@ fn resolve_hypothesizer(
             }
         }
     };
-    Ok(Box::new(RelayHypothesizer {
+    Ok(Arc::new(RelayHypothesizer {
         base_url,
         api_key,
         model,
@@ -128,8 +128,15 @@ pub async fn run_scrape(
         std::fs::read_to_string(config_path).map_err(|error| format!("config: {error}"))?;
     let config = IngestConfig::parse(&config_text).map_err(|error| error.to_string())?;
     let (today, stamp) = resolve_now(now_override)?;
-    let fetcher = FetchKitFetcher::new();
-    let mut outcome = scrape_all(&config, &fetcher, today, &stamp, &ch_auth_value()).await;
+    let fetcher: Arc<dyn Fetcher> = Arc::new(FetchKitFetcher::new());
+    let mut outcome = scrape_all(
+        &config,
+        Arc::clone(&fetcher),
+        today,
+        &stamp,
+        &ch_auth_value(),
+    )
+    .await;
     let store = Store::new(state_dir);
     let existing = store.load_items().map_err(|error| error.to_string())?;
     let items = std::mem::take(&mut outcome.items);
@@ -175,6 +182,12 @@ pub async fn run_analyze(
     if items.is_empty() {
         return Ok("analyze: item store empty — run scrape first".to_owned());
     }
+    // WORK-PROGRAM #47: one id-keyed map instead of per-event scans.
+    let by_id: std::collections::BTreeMap<eventgap_core::model::ItemId, RawItem> = items
+        .values()
+        .cloned()
+        .map(|item| (item.id, item))
+        .collect();
     let item_vec: Vec<RawItem> = items.values().cloned().collect();
     let events = cluster::cluster(&item_vec, &ClusterConfig::default());
     let event_map = cluster::events_to_map(events.clone());
@@ -183,7 +196,8 @@ pub async fn run_analyze(
         .map_err(|error| error.to_string())?;
 
     let fetcher: Arc<dyn Fetcher> = Arc::new(FetchKitFetcher::new());
-    let hypothesizer = resolve_hypothesizer(fake, llm_key_file, Arc::clone(&fetcher))?;
+    let hypothesizer: Arc<dyn Hypothesizer> =
+        resolve_hypothesizer(fake, llm_key_file, Arc::clone(&fetcher))?;
 
     let config_text = std::fs::read_to_string(config_path).unwrap_or_default();
     let config = IngestConfig::parse(&config_text).unwrap_or_default();
@@ -198,42 +212,26 @@ pub async fn run_analyze(
         String::new()
     };
 
+    // WORK-PROGRAM #50: events are hypothesized concurrently, bounded
+    // by a semaphore; results fold in event order (deterministic).
+    let mut per_event = analyze_events(
+        &events,
+        &by_id,
+        hypothesizer,
+        Arc::clone(&fetcher),
+        verify_config,
+        ch_auth,
+        today,
+    )
+    .await?;
+
     let existing = store.load_hypotheses().map_err(|error| error.to_string())?;
     let mut merged = existing;
     let mut proposed = 0usize;
     let mut verified = 0usize;
     for event in &events {
-        let members = cluster::members_of(event, &items);
-        let context = HypothesisContext {
-            event: event.clone(),
-            items: members.clone(),
-            today,
-        };
-        let drafts = hypothesizer
-            .hypothesize(&context)
-            .await
-            .map_err(|error| error.to_string())?;
-        for draft in drafts {
-            let mut hypothesis = hypothesize::draft_to_hypothesis(
-                event,
-                &draft,
-                &members,
-                today,
-                hypothesize::DEFAULT_EXPIRY_DAYS,
-            );
-            cross_verify(
-                &mut hypothesis,
-                fetcher.as_ref(),
-                &ch_auth,
-                &verify_config,
-                today,
-            )
-            .await;
-            gate(&mut hypothesis);
-            let key = key_for(hypothesize::hypothesis_id_hash(
-                cluster::event_hash(event),
-                &draft.statement,
-            ));
+        let event_hash = cluster::event_hash(event);
+        for (key, hypothesis) in per_event.remove(&event_hash).unwrap_or_default() {
             proposed += 1;
             if hypothesis.status == HypothesisStatus::Verified {
                 verified += 1;
@@ -248,6 +246,83 @@ pub async fn run_analyze(
         "analyze: {} events, {proposed} hypotheses proposed, {verified} verified",
         events.len(),
     ))
+}
+
+/// Hypothesize + verify + gate every event, concurrently bounded by a
+/// semaphore (WORK-PROGRAM #50); results keyed by event hash for a
+/// deterministic fold (WORK-PROGRAM #49 discipline).
+async fn analyze_events(
+    events: &[eventgap_core::model::Event],
+    by_id: &std::collections::BTreeMap<eventgap_core::model::ItemId, RawItem>,
+    hypothesizer: Arc<dyn Hypothesizer>,
+    fetcher: Arc<dyn Fetcher>,
+    verify_config: VerifyConfig,
+    ch_auth: String,
+    today: i64,
+) -> Result<std::collections::BTreeMap<u64, Vec<(String, Hypothesis)>>, String> {
+    let semaphore = Arc::new(tokio::sync::Semaphore::new(4));
+    let mut jobs = tokio::task::JoinSet::new();
+    for event in events {
+        let event = event.clone();
+        let members = cluster::members_of(&event, by_id);
+        let hypothesizer = Arc::clone(&hypothesizer);
+        let fetcher = Arc::clone(&fetcher);
+        let ch_auth = ch_auth.clone();
+        let permit = Arc::clone(&semaphore);
+        jobs.spawn(async move {
+            let _permit = permit.acquire_owned().await;
+            let event_hash = cluster::event_hash(&event);
+            let context = HypothesisContext {
+                event: event.clone(),
+                items: members.clone(),
+                today,
+            };
+            let drafts = hypothesizer
+                .hypothesize(&context)
+                .await
+                .map_err(|e| e.to_string())?;
+            let mut out = Vec::new();
+            for draft in drafts {
+                let mut hypothesis = hypothesize::draft_to_hypothesis(
+                    &event,
+                    &draft,
+                    &members,
+                    today,
+                    hypothesize::DEFAULT_EXPIRY_DAYS,
+                );
+                cross_verify(
+                    &mut hypothesis,
+                    fetcher.as_ref(),
+                    &ch_auth,
+                    &verify_config,
+                    today,
+                )
+                .await;
+                gate(&mut hypothesis);
+                let key = key_for(hypothesize::hypothesis_id_hash(
+                    event_hash,
+                    &draft.statement,
+                ));
+                out.push((event_hash, key, hypothesis));
+            }
+            Ok::<Vec<(u64, String, Hypothesis)>, String>(out)
+        });
+    }
+    let mut per_event: std::collections::BTreeMap<u64, Vec<(String, Hypothesis)>> =
+        std::collections::BTreeMap::new();
+    let mut llm_error: Option<String> = None;
+    while let Some(joined) = jobs.join_next().await {
+        match joined {
+            Ok(Ok(pairs)) => {
+                for (hash, key, hypothesis) in pairs {
+                    per_event.entry(hash).or_default().push((key, hypothesis));
+                }
+            }
+            Ok(Err(error)) => llm_error = Some(error),
+            Err(join_error) => llm_error = Some(format!("analyze task: {join_error}")),
+        }
+    }
+    llm_error.map_or(Ok(per_event), Err)
 }
 
 /// Rank verified hypotheses (REQ-EVG-008) and persist the scores.
@@ -280,13 +355,15 @@ pub fn run_rank(
             *sic_counts.entry(sic.clone()).or_insert(0) += 1;
         }
     }
+    // WORK-PROGRAM #47: event sizes prebuilt once (no per-hypothesis scan).
+    let event_sizes: std::collections::BTreeMap<eventgap_core::model::EventId, usize> = events
+        .values()
+        .map(|event| (event.id, event.item_ids.len()))
+        .collect();
     let ranked = rank(
         &hypotheses.values().cloned().collect::<Vec<_>>(),
         |hypothesis| {
-            let event_size = events
-                .values()
-                .find(|event| event.id == hypothesis.event_id)
-                .map_or(1, |event| event.item_ids.len());
+            let event_size = event_sizes.get(&hypothesis.event_id).copied().unwrap_or(1);
             eventgap_rank::ScoreContext {
                 event_size,
                 sic_counts: sic_counts.clone(),

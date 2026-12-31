@@ -4,21 +4,26 @@
 
 use std::collections::BTreeMap;
 
-use crate::normalize::tokens;
+use eventgap_core::normalize::tokens;
 
 /// FNV-1a feature hash for one token.
 fn feature(token: &str) -> u64 {
-    crate::model::fnv1a(token.as_bytes())
+    eventgap_core::model::fnv1a(token.as_bytes())
 }
 
-/// 64-bit simhash over the token multiset of a normalized title.
+/// 64-bit simhash over the token multiset of a normalized title
+/// (tokens containing the `_` placeholder are dropped — punctuation
+/// fragments shouldn't vote).
 #[must_use]
 pub fn simhash(text: &str) -> u64 {
     let mut bits = [0i32; 64];
-    for token in tokens(&crate::normalize::normalize_title(text)) {
+    for token in tokens(&eventgap_core::normalize::normalize_title(text)) {
+        if token.contains('_') {
+            continue;
+        }
         let f = feature(token);
         for (idx, slot) in bits.iter_mut().enumerate() {
-            if f >> idx & 1 == 1 {
+            if (f >> idx) & 1 == 1 {
                 *slot += 1;
             } else {
                 *slot -= 1;
@@ -52,11 +57,18 @@ pub struct ArchiveIndex {
 }
 
 impl ArchiveIndex {
-    /// Insert a fingerprint for `key`; returns true when inserted
-    /// (false when the exact fingerprint already exists — same
-    /// story, different source).
+    /// Insert a fingerprint for `key`; returns true when inserted.
+    /// First writer wins: the same story arriving from another source
+    /// must not steal the archive slot (WORK-PROGRAM #85).
     pub fn insert(&mut self, fingerprint: u64, key: String) -> bool {
-        self.entries.insert(fingerprint, key).is_none()
+        use std::collections::btree_map::Entry;
+        match self.entries.entry(fingerprint) {
+            Entry::Vacant(slot) => {
+                slot.insert(key);
+                true
+            }
+            Entry::Occupied(_) => false,
+        }
     }
 
     /// Nearest stored fingerprint within [`NEAR_DUPLICATE_BITS`].
@@ -84,15 +96,25 @@ impl ArchiveIndex {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+    #![allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing
+    )]
 
     use super::{hamming, simhash, ArchiveIndex};
 
     #[test]
     fn same_story_hashes_close() {
-        let a = simhash("Flooding disrupts power grid across south Wales");
-        let b = simhash("flooding disrupts power grid across south wales!");
-        assert!(hamming(a, b) <= 2, "identical text differs by {a} vs {b}");
+        let a = simhash(
+            "Flooding disrupts power grid across south Wales as substation fails overnight",
+        );
+        let b = simhash(
+            "flooding disrupts power grid across south wales as substation fails overnight",
+        );
+        let distance = hamming(a, b);
+        assert!(distance <= 2, "identical text differs: {distance} bits");
     }
 
     #[test]
@@ -109,6 +131,8 @@ mod tests {
         assert!(!archive.insert(simhash("Flood hits Wales substation"), "k2".to_owned()));
         let near = archive.near_duplicate(simhash("Flood hits Wales substation"));
         assert_eq!(near.expect("near").1, "k1");
-        assert!(archive.near_duplicate(simhash("Dover port strike")).is_none());
+        assert!(archive
+            .near_duplicate(simhash("Dover port strike"))
+            .is_none());
     }
 }

@@ -45,7 +45,10 @@ pub fn detect_triads(events: &[Event]) -> Vec<TriadHit> {
         .all(|kind| kinds.contains(kind));
         let span = event.last_day - event.first_day;
         if has_all && span <= TRIAD_WINDOW_DAYS {
-            hits.push(TriadHit { subject: event.headline.clone(), span_days: span });
+            hits.push(TriadHit {
+                subject: event.headline.clone(),
+                span_days: span,
+            });
         }
     }
     hits
@@ -53,10 +56,15 @@ pub fn detect_triads(events: &[Event]) -> Vec<TriadHit> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+    #![allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing
+    )]
 
     use super::detect_triads;
-    use eventgap_core::model::{Event, EventId, SourceKind, fnv1a, id_from_hash};
+    use eventgap_core::model::{fnv1a, id_from_hash, Event, EventId, SourceKind};
     use std::collections::BTreeSet;
 
     fn event(sources: &[SourceKind], first: i64, last: i64) -> Event {
@@ -75,7 +83,11 @@ mod tests {
     #[test]
     fn full_triad_hits() {
         let hit = detect_triads(&[event(
-            &[SourceKind::Gdelt, SourceKind::CompaniesHouse, SourceKind::Complaints],
+            &[
+                SourceKind::Gdelt,
+                SourceKind::CompaniesHouse,
+                SourceKind::Complaints,
+            ],
             20_000,
             20_005,
         )]);
@@ -85,11 +97,19 @@ mod tests {
 
     #[test]
     fn partial_sets_do_not_hit() {
-        let partial = detect_triads(&[event(&[SourceKind::Gdelt, SourceKind::CompaniesHouse], 20_000, 20_005)]);
+        let partial = detect_triads(&[event(
+            &[SourceKind::Gdelt, SourceKind::CompaniesHouse],
+            20_000,
+            20_005,
+        )]);
         assert!(partial.is_empty());
         // Span too long is also no triad.
         let wide = detect_triads(&[event(
-            &[SourceKind::Gdelt, SourceKind::CompaniesHouse, SourceKind::Complaints],
+            &[
+                SourceKind::Gdelt,
+                SourceKind::CompaniesHouse,
+                SourceKind::Complaints,
+            ],
             20_000,
             20_100,
         )]);

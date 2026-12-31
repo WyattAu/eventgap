@@ -39,6 +39,13 @@ contract:
 ## What CI gates before merge (mirror of .github/workflows/ci.yml):
 ci: contract fmt-check lint test vet
 
+## Fast iteration loop (WORK-PROGRAM #115): skips contract+vet —
+## run `make ci` before every push.
+fast:
+	cargo fmt --all
+	cargo clippy --workspace --all-features -j4 -- -D warnings
+	cargo nextest run --workspace --all-features -j4 --no-fail-fast
+
 repro:
 	./scripts/repro-check.sh
 
