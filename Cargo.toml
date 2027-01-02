@@ -41,7 +41,8 @@ eventgap-notify = { path = "crates/eventgap-notify", version = "0.1.0" }
 # records (ADR-0002).
 civil-date = "0.2"
 typedids = "0.1"
-fetch-kit = { version = "0.2", features = ["circuit-breaker"] }
+fetch-kit = { version = "0.2", features = ["circuit-breaker", "throttle"] }
+breaker = "2"
 estate-data-kit = "0.1"
 alertkit = "0.1"
 feedkit = "0.1"

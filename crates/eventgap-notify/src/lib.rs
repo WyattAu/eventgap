@@ -50,6 +50,17 @@ impl Telegram {
 /// reference it. Telegram-friendly: ≤ ~3900 chars total.
 #[must_use]
 pub fn render_digest(entries: &[(String, Hypothesis, Scored)], generated_days: i64) -> String {
+    render_digest_with_footer(entries, generated_days, None)
+}
+
+/// Render the digest plus an optional footer line (breaker state and
+/// lane health, WORK-PROGRAM #35). Telegram-friendly: ≤ ~3900 chars.
+#[must_use]
+pub fn render_digest_with_footer(
+    entries: &[(String, Hypothesis, Scored)],
+    generated_days: i64,
+    footer: Option<&str>,
+) -> String {
     let mut out = format!(
         "eventgap · {} opportunities ({})\n",
         entries.len(),
@@ -79,6 +90,11 @@ pub fn render_digest(entries: &[(String, Hypothesis, Scored)], generated_days: i
             day_to_ymd(hypothesis.expires_day)
         );
         let _ = writeln!(out, "  key: {key}");
+    }
+    if let Some(footer) = footer {
+        if !footer.is_empty() {
+            let _ = write!(out, "\n— {footer}");
+        }
     }
     // Telegram hard cap.
     out.chars().take(3_900).collect()
@@ -152,5 +168,20 @@ mod tests {
     #[test]
     fn stamps_render() {
         assert_eq!(stamp(1, 3_723), "1970-01-02T01:02:03Z");
+    }
+
+    #[test]
+    fn footer_renders_when_present() {
+        let (hypothesis, scored) = fixture();
+        let entries = [("k00001".to_owned(), hypothesis, scored)];
+        let text = super::render_digest_with_footer(
+            &entries,
+            20_000,
+            Some("breaker: closed · last scrape: 3 lanes (3 ok, 0 error, 0 deferred)"),
+        );
+        assert!(text.contains("— breaker: closed"));
+        assert!(text.chars().count() <= 3_900);
+        // No footer → no separator line.
+        assert!(!super::render_digest(&entries, 20_000).contains("— "));
     }
 }

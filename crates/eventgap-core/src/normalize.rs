@@ -105,6 +105,6 @@ mod tests {
     fn jaccard_bounds() {
         assert!(jaccard("flood hits wales", "flood hits wales") > 0.99);
         assert!(jaccard("flood hits wales", "strike closes port") < 0.2);
-        assert_eq!(jaccard("", ""), 0.0);
+        assert!(jaccard("", "").abs() < f64::EPSILON);
     }
 }

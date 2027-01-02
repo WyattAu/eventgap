@@ -22,7 +22,7 @@ $ eventgap scrape --config sources.toml --state-dir ~/.local/share/eventgap
 $ EVENTGAP_LLM_BASE_URL=http://127.0.0.1:8080/v1 \
   EVENTGAP_LLM_MODEL=gemini-flash \
   eventgap analyze --config sources.toml
-  analyze: 12 events, 9 hypotheses proposed, 3 verified
+  analyze: 12 events (0 from checkpoint), 9 hypotheses proposed, 3 verified, 12 calls, 4210 tokens
 
 $ eventgap rank --profile profile.toml --top 5
   rank: top 5
@@ -34,6 +34,7 @@ $ eventgap digest --send              # via alertkit (keys/ch-api-key-style key 
 $ eventgap outcome --review review.json
   outcome: 2 applied, 0 unknown keys (2 total outcomes)
 $ eventgap review                     # expired hypotheses awaiting review
+$ eventgap archive --before-days 90   # move terminal hypotheses to the archive envelope
 ```
 
 Pipeline contract: `scrape → analyze → rank → digest → outcome`. Each
@@ -60,6 +61,33 @@ A hypothesis is only *verified* when it carries **≥2 distinct evidence
 kinds** (two articles about the same event are one kind) and
 confidence ≥ 0.4. LLM replies that are not schema-valid JSON are hard
 errors — never guesses (fail-closed).
+
+## Operational controls
+
+`[budget]` and `[schedule]` in `sources.toml` (defaults preserve the
+old behaviour):
+
+- **Kill switch** — `EVENTGAP_KILL_SWITCH=1` or a `<state-dir>/KILL`
+  file refuses scrape/analyze/digest-send/outcome/archive before any
+  network call or store write.
+- **Budget caps** — `max_lanes`, `max_items_per_lane`,
+  `max_items_total`, `max_llm_calls`, `max_llm_tokens` (0 =
+  unlimited). Capped items surface as `skipped`/`capped` in the
+  manifest; deferred lanes are listed in `manifest.deferred`.
+- **Half-life scheduling + auto-pause** — lane runs are recorded in
+  the `eventgap.lane-runs.v1` envelope (14-run window). Productive
+  lanes run daily; silent lanes back off exponentially up to
+  `max_gap_days`; lanes whose skip ratio exceeds
+  `skip_ratio_pause_bps` (default 30%) are paused and re-probed after
+  `max_gap_days`.
+- **Throttle + breaker** — the fetch-kit client carries a per-host
+  `ThrottleMiddleware` (`EVENTGAP_THROTTLE_RPS`, default 5 rps) and a
+  circuit breaker; breaker state lands in the manifest and the digest
+  footer, alongside last-scrape lane health and paused lanes.
+- **Analyze checkpointing** — completed events are checkpointed in
+  `eventgap.analyze-progress.v1` (fingerprint-gated) so a crashed or
+  re-run analyze reuses them; relay token usage lands in
+  `eventgap.llm-usage.v1` per day.
 
 ## Status
 

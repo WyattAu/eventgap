@@ -15,4 +15,5 @@
 pub mod date;
 pub mod model;
 pub mod normalize;
+pub mod ops;
 pub mod store;

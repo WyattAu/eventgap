@@ -83,3 +83,18 @@ format = "json_array"
 title_fields = ["question"]
 date_field = "endDate"
 id_field = "id"
+
+# Per-run budget caps (WORK-PROGRAM #26/#111) — 0 = unlimited.
+[budget]
+max_lanes = 0
+max_items_per_lane = 0
+max_items_total = 0
+max_llm_calls = 0
+max_llm_tokens = 0
+
+# Half-life lane scheduling + data-quality auto-pause (#25/#101).
+[schedule]
+enabled = true
+half_life_days = 14
+max_gap_days = 14
+skip_ratio_pause_bps = 3000  # 30%

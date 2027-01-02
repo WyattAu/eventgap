@@ -189,8 +189,86 @@ async fn lane_error_is_recorded_not_fatal() {
 
 #[test]
 fn production_fetcher_builds() {
-    // The real transport constructs with its UA/retries (no network).
-    let _fetcher = FetchKitFetcher::new();
+    // The real transport constructs with its UA/retries/throttle/breaker
+    // (no network).
+    let fetcher = FetchKitFetcher::new();
+    assert_eq!(fetcher.breaker_state(), "closed");
+    assert_eq!(
+        eventgap_scrape::transport::Fetcher::breaker_state(&fetcher).as_deref(),
+        Some("closed")
+    );
+    let limited = FetchKitFetcher::with_limits(2.5, 3);
+    assert_eq!(limited.breaker_state(), "closed");
+}
+
+#[tokio::test]
+async fn per_lane_and_total_item_caps_are_surfaced() {
+    // WORK-PROGRAM #111: caps truncate at absorb and report capped counts.
+    let gdelt_url = eventgap_scrape::gdelt::article_url("flood UK", "24H", 75);
+    let fetcher = MockFetcher::new()
+        .with(gdelt_url, MockReply::Body(GDELT_BODY.to_owned()))
+        .with(
+            "https://news.test/rss",
+            MockReply::Body(FEED_BODY.to_owned()),
+        );
+    let config = IngestConfig::parse(
+        "[gdelt]\nenabled = true\nqueries = [\"flood UK\"]\n\n[[rss]]\nname = \"news\"\nurl = \"https://news.test/rss\"\n\n[budget]\nmax_items_per_lane = 1\nmax_items_total = 1\n",
+    )
+    .expect("config");
+    let outcome = scrape_all(
+        &config,
+        Arc::new(fetcher),
+        20_000,
+        "2026-12-30T12:00:00Z",
+        "",
+    )
+    .await;
+    assert_eq!(outcome.items.len(), 1);
+    let gdelt_row = outcome
+        .manifest
+        .sources
+        .iter()
+        .find(|record| record.source_id.starts_with("gdelt:"))
+        .expect("gdelt row");
+    assert_eq!(gdelt_row.items, 1);
+    assert_eq!(gdelt_row.capped, 1);
+    assert_eq!(gdelt_row.skipped, 1);
+    let rss_row = outcome
+        .manifest
+        .sources
+        .iter()
+        .find(|record| record.source_id == "rss:news")
+        .expect("rss row");
+    assert_eq!(rss_row.items, 0);
+    assert_eq!(rss_row.capped, 1);
+}
+
+#[tokio::test]
+async fn lane_budget_defers_extra_lanes() {
+    // WORK-PROGRAM #26: max_lanes caps launched lanes; extras are deferred.
+    let gdelt_url = eventgap_scrape::gdelt::article_url("flood UK", "24H", 75);
+    let fetcher = MockFetcher::new()
+        .with(gdelt_url, MockReply::Body(GDELT_BODY.to_owned()))
+        .with(
+            "https://news.test/rss",
+            MockReply::Body(FEED_BODY.to_owned()),
+        );
+    let config = IngestConfig::parse(
+        "[gdelt]\nenabled = true\nqueries = [\"flood UK\"]\n\n[[rss]]\nname = \"news\"\nurl = \"https://news.test/rss\"\n\n[budget]\nmax_lanes = 1\n",
+    )
+    .expect("config");
+    let outcome = scrape_all(
+        &config,
+        Arc::new(fetcher),
+        20_000,
+        "2026-12-30T12:00:00Z",
+        "",
+    )
+    .await;
+    assert_eq!(outcome.manifest.sources.len(), 1);
+    assert_eq!(outcome.manifest.deferred, vec!["rss:news".to_owned()]);
+    // The breaker state is surfaced in the manifest (#35).
+    assert_eq!(outcome.manifest.breaker, None);
 }
 
 #[test]
@@ -233,7 +311,7 @@ fn store_merge_dedupes() {
             "2026-12-30T12:00:00Z",
             "",
         ));
-    let mut store: BTreeMap<String, eventgap_core::model::RawItem> = BTreeMap::new();
+    let store: BTreeMap<String, eventgap_core::model::RawItem> = BTreeMap::new();
     let (merged, fresh) = eventgap_core::store::merge_items(store, outcome.items.clone());
     assert_eq!(fresh, 2);
     let (merged2, fresh2) = eventgap_core::store::merge_items(merged, outcome.items);

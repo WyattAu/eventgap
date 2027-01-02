@@ -99,11 +99,7 @@ pub fn parse_feed(
                         .unwrap_or_default();
                     match parent.as_str() {
                         "title" => entry.title = decoded,
-                        "link" => {
-                            if entry.link.is_empty() {
-                                entry.link = decoded;
-                            }
-                        }
+                        "link" if entry.link.is_empty() => entry.link = decoded,
                         "pubDate" | "published" | "updated" => entry.date = decoded,
                         _ => {}
                     }

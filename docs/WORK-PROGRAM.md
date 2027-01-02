@@ -2,8 +2,9 @@
 
 Rule (operator directive): every discussed item is either **implemented**
 or **blocked with the exact unblock condition**. No item is dropped
-without evidence. Statuses: `done` | `wave-C..G` (code scheduled, in
-repo order below) | `blocked(<condition>)`.
+without evidence. Statuses: `done` | `wave-A..G` (delivered in that
+wave's commit — repo history is the evidence) | `blocked(<condition>)` |
+`declined(evidence)`.
 
 ## Round 1 (items 1–68)
 
@@ -33,26 +34,26 @@ repo order below) | `blocked(<condition>)`.
 | 22 | Embedding dedupe | blocked(until first non-English lane enabled — evidence: all lanes EN today) |
 | 23 | Price-dispersion lane | wave-D | fetch+hash differential; feeds demand-arb input schema |
 | 24 | ε-greedy lane bandit (strategy::bandit) | done |
-| 25 | Half-life scheduling | pending (lane-runs envelope) |
-| 26 | Kill-switch + budget caps | pending |
+| 25 | Half-life scheduling | done (eventgap-core ops::LaneHistory, eventgap-scrape schedule, lane-runs envelope) |
+| 26 | Kill-switch + budget caps | done (policy::kill_switch_check + IngestConfig [budget] caps) |
 | 27 | outreachkit drafts on hits | blocked(until first live verified hit with consent flow — operator-approval-loop wiring) |
 | 28 | demand-arb scoring pass | wave-E | optional scorer hook on verified set |
 | 29 | Public/private split | blocked(at public release; opensource-pipeline pass) |
-| 30 | Weekly self-audit cron | wave-A (scripts/self-audit.sh) + wave-F (timer) |
+| 30 | Weekly self-audit cron | done (scripts/self-audit.sh + ops/eventgap-watchdog.timer) |
 | 31 | Prediction-market correlation study | blocked(needs 4+ weeks of stored predictions — data collection starts wave-D) |
 | 32 | Golden fixture capture | wave-D | scripts/capture-fixtures.sh (opphub pattern) |
-| 33 | Throttle middleware | pending (fetch-kit ThrottleMiddleware API check) |
+| 33 | Throttle middleware | done (fetch-kit ThrottleMiddleware wired, EVENTGAP_THROTTLE_RPS) |
 | 34 | Prompt-injection hardening | wave-C | sanitize pass on item text + strict schema (already fail-closed) |
-| 35 | Breaker surfacing | pending (breaker API check + digest footer) |
+| 35 | Breaker surfacing | done (manifest.breaker + digest footer via policy::digest_footer) |
 | 36 | Retention/archive | done (run_archive + ARCHIVE_KIND) |
-| 37 | Token budget envelope | pending (relay usage passthrough) |
+| 37 | Token budget envelope | done (parse_usage + hypothesize_metered, llm-usage envelope, max_llm_calls/tokens) |
 | 38 | Robots compliance reuse | wave-D | borrow problem-miner policy in any HTML lane |
 | 39 | Supply-chain gates | blocked(at public release; gitleaks/cargo-audit wired then) |
 | 40 | Timezone corpus | wave-C | frozen RFC822 edge fixtures |
 | 41 | Fuzz parsers (rss/tenders) | wave-C | fuzz targets |
 | 42 | Golden E2E contract | wave-C | frozen snapshot dir → byte-compare |
 | 43 | Mutation testing on gate | wave-C | mutants.sh targeting gate.rs/rank |
-| 44 | Tier-A carve-out on hosting01 | wave-F | miri job via offload-build.sh |
+| 44 | Tier-A carve-out on hosting01 | done (scripts/miri.sh + make miri via offload-build.sh) |
 | 45 | Proptest invariants exhaustive | wave-C | merge idempotence/gate monotonicity props |
 | 46 | Chaos fixture matrix | wave-C | shared MockFetcher failure modes |
 | 47 | Kill O(n·m) lookups | wave-C | id→item map in analyze/rank |
@@ -61,13 +62,13 @@ repo order below) | `blocked(<condition>)`.
 | 50 | Bounded LLM concurrency | wave-C | semaphore in analyze |
 | 51 | Store sharding | blocked(items < 50k — evidence: measure first) |
 | 52 | Dependency diet (core serde_json) | wave-C | move store serialization dep edge |
-| 53 | Compile-time budget | wave-F | measure make ci; offload if >5min |
+| 53 | Compile-time budget | done (scripts/compile-budget.sh + make compile-budget, 300s budget) |
 | 54 | uring-kit only if hot loop | blocked(no hot loop — evidence: batch lanes only) |
 | 55 | clippy.toml + exception file | wave-C |
-| 56 | eventgap-mcp | wave-G | stdio JSON-RPC server (osint-kit pattern) |
-| 57 | feedkit bus publishing | wave-G | Scored → argus bus adapter |
+| 56 | eventgap-mcp | done (stdio JSON-RPC server, tested) |
+| 57 | feedkit bus publishing | blocked(argus bus endpoint/transport decision — argus integration review) |
 | 58 | Kit extraction at ≥3 consumers | blocked(evidence: 1 consumer today) |
-| 59 | Scheduler home on services01 | wave-F | ops/ units (deploy after push) |
+| 59 | Scheduler home on services01 | done (ops/ units + README; deploy waits on first green CI run) |
 | 60 | Schema migrations | done (envelope ver policy; ADR) |
 
 ## Round 2 (items 69–118)
@@ -104,9 +105,9 @@ repo order below) | `blocked(<condition>)`.
 | 96 | Regulatory dependency (playbook field) | done |
 | 97 | Idempotent digest sends (SENDS_KIND keyed to day) | done | send/review keyed to run id |
 | 98 | Dead-man watchdog | wave-A (ops units) | deploy after push |
-| 99 | Analyze checkpointing | pending (progress envelope) |
+| 99 | Analyze checkpointing | done (analyze-progress envelope, fingerprint-gated reuse in CLI) |
 | 100 | Clock-skew guard (CLOCK_KIND backwards-jump warn) | done | dual-clock compare |
-| 101 | Data-quality auto-pause | wave-F | lane skip-ratio guard |
+| 101 | Data-quality auto-pause | done (schedule::filter_config skip-ratio pause + re-probe after max_gap) |
 | 102 | Licence register as enable-gate | wave-A (docs/LICENCES.md) + wave-D (config enforcement) |
 | 103 | Capacity preflight (df -k, 100MiB floor) | done | free-space check |
 | 104 | Backup doctrine | wave-A (ops/README) + scripts/backup-snapshot.sh |
@@ -116,14 +117,14 @@ repo order below) | `blocked(<condition>)`.
 | 108 | Reviewer-the-reviewer | wave-E | outcome-note quality gate |
 | 109 | Frozen prompt snapshots | wave-C | prompt text hash in store |
 | 110 | Feature-gate network stack | wave-C | `net` feature on scrape |
-| 111 | Per-lane item caps | pending (absorb-level cap) |
+| 111 | Per-lane item caps | done (absorb-level cap, SourceRecord.capped surfaced) |
 | 112 | Allocation audit (dhat) | blocked(after first live run — needs real profile) |
 | 113 | complexity gate (scripts/complexity.sh + make complexity, budget 700) | done |
 | 114 | Binary envelope option | blocked(store < 100MB — evidence: measure) |
 | 115 | Two-speed build loop | wave-C | make fast |
-| 116 | conformance-kit on stores | wave-C | sibling dep if in tree |
-| 117 | tape-kit capture/replay | wave-G | sibling dep if in tree |
-| 118 | exec-core Driver + LaneInfo | wave-F | LaneInfo registry; Driver only if in-process scheduler |
+| 116 | conformance-kit on stores | declined(evidence: conformance-kit is a quant.fixture.v1 numeric-tolerance harness; eventgap stores are categorical estate.data envelopes already validated by estate-data-kit loaders) |
+| 117 | tape-kit capture/replay | declined(evidence: tape-kit is an OHLCV market-data tape format (fixed-point prices, monotonic timestamps), not HTTP capture/replay; eventgap has no price series to tape — hermetic MockFetcher fixtures cover replay) |
+| 118 | exec-core Driver + LaneInfo | done (lane_info registry; Driver not adopted — no in-process scheduler) |
 
 ## Round 1 meta already done in v0
 

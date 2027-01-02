@@ -129,6 +129,6 @@ mod tests {
             hit: true,
             forecast: 1.0,
         }]);
-        assert_eq!(perfect, 0.0);
+        assert!(perfect.abs() < f64::EPSILON);
     }
 }

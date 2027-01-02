@@ -1,7 +1,7 @@
 # Thin wrapper over scripts/ and cargo — the same verbs everywhere. CI runs
 # these same commands via the estate reusable workflow (tier a).
 
-.PHONY: bench bench-update repro build test lint fmt fmt-check coverage mutants vet semver docs contract ci clean
+.PHONY: bench bench-update repro build test lint fmt fmt-check coverage mutants vet semver docs contract ci clean miri compile-budget complexity fast
 
 build:
 	cargo build --workspace --all-features --locked
@@ -65,3 +65,11 @@ context:
 ## Complexity budget gate (WORK-PROGRAM #113) — advisory, not in ci.
 complexity:
 	./scripts/complexity.sh
+
+## Miri on hosting01 (WORK-PROGRAM #44) — never on the workstation.
+miri:
+	./scripts/miri.sh
+
+## Compile-time budget (WORK-PROGRAM #53): over 300s → offload make ci.
+compile-budget:
+	./scripts/compile-budget.sh

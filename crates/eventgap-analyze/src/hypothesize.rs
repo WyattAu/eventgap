@@ -18,6 +18,7 @@ use eventgap_core::model::{
     fnv1a, id_from_hash, key_for, Event, EvidenceKind, EvidenceRef, Hypothesis, HypothesisId,
     RawItem, SourceKind,
 };
+use eventgap_core::ops::LlmUsage;
 
 use crate::Error;
 
@@ -67,6 +68,20 @@ pub trait Hypothesizer: Send + Sync {
     /// reply is an error, not an empty list).
     async fn hypothesize(&self, context: &HypothesisContext)
         -> Result<Vec<HypothesisDraft>, Error>;
+
+    /// Hypothesize and report token usage when the implementation has
+    /// it (WORK-PROGRAM #37: relay usage passthrough). Default wraps
+    /// [`Hypothesizer::hypothesize`] with `None` usage.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Hypothesizer::hypothesize`].
+    async fn hypothesize_metered(
+        &self,
+        context: &HypothesisContext,
+    ) -> Result<(Vec<HypothesisDraft>, Option<LlmUsage>), Error> {
+        Ok((self.hypothesize(context).await?, None))
+    }
 }
 
 use crate::cluster;
@@ -136,12 +151,9 @@ broken workflows the event created. Reply with ONLY a JSON array, no prose. Each
 Rules: never invent facts not present in the coverage; if the event creates no detectable \
 inefficiency, reply [].";
 
-#[async_trait]
-impl Hypothesizer for RelayHypothesizer {
-    async fn hypothesize(
-        &self,
-        context: &HypothesisContext,
-    ) -> Result<Vec<HypothesisDraft>, Error> {
+impl RelayHypothesizer {
+    /// Perform the chat-completion request and return the raw body.
+    async fn request_body(&self, context: &HypothesisContext) -> Result<String, Error> {
         let user = user_prompt(&context.event, &context.items);
         let payload = serde_json::json!({
             "model": self.model,
@@ -157,8 +169,7 @@ impl Hypothesizer for RelayHypothesizer {
             format!("Bearer {}", self.api_key),
         )];
         let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
-        let body = self
-            .fetcher
+        self.fetcher
             .fetch_text(
                 eventgap_scrape::transport::Method::Post,
                 &url,
@@ -166,9 +177,55 @@ impl Hypothesizer for RelayHypothesizer {
                 Some(&payload),
             )
             .await
-            .map_err(|source| Error::Llm(format!("relay: {source}")))?;
+            .map_err(|source| Error::Llm(format!("relay: {source}")))
+    }
+}
+
+#[async_trait]
+impl Hypothesizer for RelayHypothesizer {
+    async fn hypothesize(
+        &self,
+        context: &HypothesisContext,
+    ) -> Result<Vec<HypothesisDraft>, Error> {
+        let body = self.request_body(context).await?;
         parse_reply(&body, self.model.as_str())
     }
+
+    async fn hypothesize_metered(
+        &self,
+        context: &HypothesisContext,
+    ) -> Result<(Vec<HypothesisDraft>, Option<LlmUsage>), Error> {
+        let body = self.request_body(context).await?;
+        let drafts = parse_reply(&body, self.model.as_str())?;
+        Ok((drafts, parse_usage(&body)))
+    }
+}
+
+/// Extract token usage from a chat-completions body (WORK-PROGRAM
+/// #37). Missing or malformed usage is `None`, never an error — the
+/// drafts remain valid.
+#[must_use]
+pub fn parse_usage(body: &str) -> Option<LlmUsage> {
+    let value: serde_json::Value = serde_json::from_str(body).ok()?;
+    let usage = value.get("usage")?;
+    let prompt = usage
+        .get("prompt_tokens")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0);
+    let completion = usage
+        .get("completion_tokens")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0);
+    let total = usage
+        .get("total_tokens")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or_else(|| prompt.saturating_add(completion));
+    Some(LlmUsage {
+        calls: 1,
+        prompt_tokens: prompt,
+        completion_tokens: completion,
+        total_tokens: total,
+    })
 }
 
 /// Build the user prompt for one event.
@@ -350,7 +407,7 @@ mod tests {
         RelayHypothesizer,
     };
     use crate::Error;
-    use eventgap_core::model::{Event, EventId, SourceKind};
+    use eventgap_core::model::{Event, SourceKind};
 
     fn context() -> HypothesisContext {
         HypothesisContext {
@@ -434,5 +491,21 @@ mod tests {
     fn prompt_lists_items() {
         let prompt = user_prompt(&context().event, &[]);
         assert!(prompt.starts_with("EVENT: flood hits grid"));
+    }
+
+    #[test]
+    fn usage_is_parsed_when_present() {
+        let body = r#"{"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":30,"total_tokens":150}}"#;
+        let usage = super::parse_usage(body).expect("usage");
+        assert_eq!(usage.calls, 1);
+        assert_eq!(usage.prompt_tokens, 120);
+        assert_eq!(usage.completion_tokens, 30);
+        assert_eq!(usage.total_tokens, 150);
+        // Missing usage is None, never an error.
+        assert!(super::parse_usage(r#"{"choices":[]}"#).is_none());
+        assert!(super::parse_usage("not json").is_none());
+        // Total falls back to prompt + completion when absent.
+        let partial = r#"{"usage":{"prompt_tokens":5,"completion_tokens":7}}"#;
+        assert_eq!(super::parse_usage(partial).expect("usage").total_tokens, 12);
     }
 }

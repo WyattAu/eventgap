@@ -61,26 +61,68 @@ pub trait Fetcher: Send + Sync {
         headers: &[(String, String)],
         body: Option<&str>,
     ) -> Result<String, ScrapeError>;
+
+    /// Circuit-breaker state (`closed`/`open`/`half_open`) when the
+    /// transport exposes one (WORK-PROGRAM #35).
+    fn breaker_state(&self) -> Option<String> {
+        None
+    }
 }
 
+/// Default per-host throttle rate (requests/second) when
+/// `EVENTGAP_THROTTLE_RPS` is unset or unparseable.
+const DEFAULT_THROTTLE_RPS: f64 = 5.0;
+
 /// Production transport over the dogfooded `fetch-kit` client
-/// (retries come for free; the breaker is a tuning add-on, not wired
-/// in v0).
+/// (retries, per-host throttle middleware — WORK-PROGRAM #33 — and a
+/// circuit breaker whose state is surfaced in the manifest, #35).
 #[derive(Debug, Clone)]
 pub struct FetchKitFetcher {
     client: fetch_kit::Client,
+    breaker: breaker::CircuitBreaker,
 }
 
 impl FetchKitFetcher {
-    /// A client identifying itself as `eventgap/<version>`.
+    /// A client identifying itself as `eventgap/<version>`, throttled
+    /// per host at `EVENTGAP_THROTTLE_RPS` (default 5 rps, burst 5).
     #[must_use]
     pub fn new() -> Self {
-        Self {
-            client: fetch_kit::Client::builder()
-                .user_agent(concat!("eventgap/", env!("CARGO_PKG_VERSION")))
-                .retries(2)
-                .build(),
-        }
+        let rate = std::env::var("EVENTGAP_THROTTLE_RPS")
+            .ok()
+            .and_then(|text| text.trim().parse::<f64>().ok())
+            .filter(|rate| rate.is_finite() && *rate > 0.0)
+            .unwrap_or(DEFAULT_THROTTLE_RPS);
+        Self::with_limits(rate, 5)
+    }
+
+    /// Client with an explicit throttle rate (requests/second per
+    /// host) and burst capacity.
+    #[must_use]
+    pub fn with_limits(rate: f64, burst: u32) -> Self {
+        let rate = if rate.is_finite() && rate > 0.0 {
+            rate
+        } else {
+            DEFAULT_THROTTLE_RPS
+        };
+        let breaker = breaker::CircuitBreaker::new(breaker::CircuitBreakerConfig::standard());
+        let client = fetch_kit::Client::builder()
+            .user_agent(concat!("eventgap/", env!("CARGO_PKG_VERSION")))
+            .retries(2)
+            .with_breaker(breaker.clone())
+            .with_middleware(fetch_kit::middleware::ThrottleMiddleware::new(rate, burst))
+            .build();
+        Self { client, breaker }
+    }
+
+    /// Circuit-breaker state as a lowercase label.
+    #[must_use]
+    pub fn breaker_state(&self) -> String {
+        let state = match self.breaker.state() {
+            breaker::State::Closed => "closed",
+            breaker::State::Open => "open",
+            breaker::State::HalfOpen => "half_open",
+        };
+        state.to_owned()
     }
 }
 
@@ -119,6 +161,10 @@ impl Fetcher for FetchKitFetcher {
             .text()
             .await
             .map_err(|e| ScrapeError::Net(e.to_string()))
+    }
+
+    fn breaker_state(&self) -> Option<String> {
+        Some(Self::breaker_state(self))
     }
 }
 

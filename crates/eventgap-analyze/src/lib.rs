@@ -3,6 +3,7 @@
 //! for tests), cross-verify against Companies House and tenders, and
 //! gate on ≥2 distinct evidence kinds.
 
+pub mod checkpoint;
 pub mod cluster;
 pub mod controls;
 pub mod gate;

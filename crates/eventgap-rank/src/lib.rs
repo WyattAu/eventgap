@@ -241,10 +241,10 @@ mod tests {
 
     use super::{lane_addressability, rank, score, RankProfile, ScoreContext, Weights};
     use eventgap_core::model::{
-        fnv1a, id_from_hash, EventId, EvidenceKind, EvidenceRef, Hypothesis, HypothesisId,
-        HypothesisStatus, SourceKind,
+        fnv1a, id_from_hash, EventId, EvidenceKind, Hypothesis, HypothesisId, HypothesisStatus,
+        SourceKind,
     };
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeMap;
 
     fn weights() -> Weights {
         Weights {
@@ -290,7 +290,7 @@ mod tests {
         // min_total lives at the top level; only weights are nested.
         let text = "min_total = 0.5\n\n[weights]\nnovelty = 0.4\nevidence = 0.3\naddressability = 0.2\nfreshness = 0.1\n";
         let profile = RankProfile::parse_profile(text).expect("profile");
-        assert_eq!(profile.min_total, 0.5);
+        assert!((profile.min_total - 0.5).abs() < f64::EPSILON);
     }
 
     #[test]

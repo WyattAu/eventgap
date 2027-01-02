@@ -33,6 +33,12 @@ pub const SENDS_KIND: &str = "eventgap.sends.v1";
 pub const CLOCK_KIND: &str = "eventgap.clock.v1";
 /// Envelope kind: archived (terminal-state) hypotheses (#36).
 pub const ARCHIVE_KIND: &str = "eventgap.archive.v1";
+/// Envelope kind: per-lane run history (#25/#101).
+pub const LANE_RUNS_KIND: &str = "eventgap.lane-runs.v1";
+/// Envelope kind: LLM token usage per day (#37).
+pub const LLM_USAGE_KIND: &str = "eventgap.llm-usage.v1";
+/// Envelope kind: analyze checkpoints per event hash (#99).
+pub const ANALYZE_PROGRESS_KIND: &str = "eventgap.analyze-progress.v1";
 
 /// Errors from store operations.
 #[derive(Debug, thiserror::Error)]

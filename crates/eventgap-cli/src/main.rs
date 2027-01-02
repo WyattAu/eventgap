@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 
 use eventgap_cli::{
-    default_state_dir, run_analyze, run_digest, run_outcome, run_rank, run_review_queue, run_scrape,
+    default_state_dir, run_analyze, run_archive, run_digest, run_outcome, run_rank,
+    run_review_queue, run_scrape,
 };
 
 #[derive(Parser)]
@@ -75,6 +76,12 @@ enum Command {
     },
     /// List expired hypotheses awaiting an outcome review.
     Review,
+    /// Move terminal-state hypotheses older than N days into the archive envelope.
+    Archive {
+        /// Archive hypotheses that expired more than this many days ago.
+        #[arg(long, default_value_t = 90)]
+        before_days: i64,
+    },
     /// scrape → analyze → rank → digest (print).
     Run {
         /// Config file.
@@ -122,6 +129,7 @@ async fn main() {
         Command::Digest { top, send } => run_digest(&cli.state_dir, *top, *send).await,
         Command::Outcome { review } => run_outcome(&cli.state_dir, review),
         Command::Review => run_review_queue(&cli.state_dir),
+        Command::Archive { before_days } => run_archive(&cli.state_dir, *before_days),
         Command::Run {
             config,
             profile,
