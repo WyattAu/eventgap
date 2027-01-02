@@ -53,7 +53,7 @@ wave's commit — repo history is the evidence) | `blocked(<condition>)` |
 | 41 | Fuzz parsers (rss/tenders) | wave-C | fuzz targets |
 | 42 | Golden E2E contract | wave-C | frozen snapshot dir → byte-compare |
 | 43 | Mutation testing on gate | wave-C | mutants.sh targeting gate.rs/rank |
-| 44 | Tier-A carve-out on hosting01 | done (scripts/miri.sh + make miri via offload-build.sh) |
+| 44 | Tier-A carve-out on hosting01 | done (scripts/miri.sh + make miri via offload-build.sh; live run on hosting01: core 16/16 + rank 5/5 under miri, 2027-01-02) |
 | 45 | Proptest invariants exhaustive | wave-C | merge idempotence/gate monotonicity props |
 | 46 | Chaos fixture matrix | wave-C | shared MockFetcher failure modes |
 | 47 | Kill O(n·m) lookups | wave-C | id→item map in analyze/rank |
@@ -62,7 +62,7 @@ wave's commit — repo history is the evidence) | `blocked(<condition>)` |
 | 50 | Bounded LLM concurrency | wave-C | semaphore in analyze |
 | 51 | Store sharding | blocked(items < 50k — evidence: measure first) |
 | 52 | Dependency diet (core serde_json) | wave-C | move store serialization dep edge |
-| 53 | Compile-time budget | done (scripts/compile-budget.sh + make compile-budget, 300s budget) |
+| 53 | Compile-time budget | done (scripts/compile-budget.sh + make compile-budget, 300s budget; cold workspace check measured 459s on the shared workstation → offload rule applies) |
 | 54 | uring-kit only if hot loop | blocked(no hot loop — evidence: batch lanes only) |
 | 55 | clippy.toml + exception file | wave-C |
 | 56 | eventgap-mcp | done (stdio JSON-RPC server, tested) |
